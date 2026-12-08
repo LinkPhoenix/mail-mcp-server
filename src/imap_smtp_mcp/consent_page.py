@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 from starlette.responses import HTMLResponse
 
+ICON_PATH = "/assets/mail-mcp-icon.png"
+
 _STYLE = """
 * { box-sizing: border-box; }
 :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17243b; background: #f0f3f8; }
@@ -15,7 +17,9 @@ main { width: min(100%, 56rem); margin: auto; overflow: hidden; border: 1px soli
        border-radius: 20px; background: #fff; box-shadow: 0 16px 48px #182f5520; }
 .access, .credentials { padding: clamp(20px, 4.5vw, 42px); min-width: 0; }
 .access { background: #142946; color: #f5f8ff; }
-.brand { color: #c4d6ef; font-size: .85rem; font-weight: 750; letter-spacing: .035em; margin: 0 0 1.3rem; }
+.brand { display: flex; align-items: center; gap: .55rem; color: #c4d6ef; font-size: .85rem;
+         font-weight: 750; letter-spacing: .035em; margin: 0 0 1.3rem; }
+.brand img { display: block; border: 1px solid #405572; border-radius: 9px; }
 h1 { margin: 0; font-size: clamp(1.7rem, 3.8vw, 2.45rem); line-height: 1.1; letter-spacing: -.035em; }
 h2 { font-size: 1.1rem; margin: 0 0 .8rem; }
 .access h2 { margin-top: 1.6rem; }
@@ -95,12 +99,13 @@ def _page(
         f"""<!doctype html>
 <html lang="{language}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)} · Mail MCP</title><style>{_STYLE}</style></head>
+<title>{html.escape(title)} · Mail MCP</title><link rel="icon" type="image/png" href="{ICON_PATH}">
+<style>{_STYLE}</style></head>
 <body>{content}</body></html>""",
         status_code=status,
         headers={
             "Content-Security-Policy": f"default-src 'none'; style-src 'sha256-{_STYLE_HASH}'; "
-            f"form-action {form_action}; frame-ancestors 'none'; base-uri 'none'",
+            f"img-src 'self'; form-action {form_action}; frame-ancestors 'none'; base-uri 'none'",
             "X-Frame-Options": "DENY",
         },
     )
@@ -176,7 +181,7 @@ def consent_page(
 <input id="smtp-secret" name="smtp_secret" type="password" maxlength="4096"></label>"""
     content = f"""<main class="consent">
 <section class="access" aria-labelledby="access-heading">
-<p class="brand">Mail MCP</p>
+<p class="brand"><img src="{ICON_PATH}" width="44" height="44" alt="">Mail MCP</p>
 <h1>{title}</h1>
 <h2 id="access-heading">{label("Requested permissions", "Autorisations demandées")}</h2>
 <ul>{permissions}</ul>

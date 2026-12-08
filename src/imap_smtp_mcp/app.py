@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
+from importlib.resources import files
 from urllib.parse import urlsplit
 
 import anyio
@@ -20,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from .consent_page import ICON_PATH
 from .drafts import Drafts
 from .egress import imap_factories, smtp_factories
 from .http_security import HttpBoundary
@@ -100,6 +102,12 @@ def create_app(
     mcp.custom_route("/oauth/authorize", methods=["GET", "POST"])(oauth_routes.authorize)
     mcp.custom_route("/oauth/token", methods=["POST"])(oauth_routes.token)
     mcp.custom_route("/oauth/revoke", methods=["POST"])(oauth_routes.revoke)
+
+    icon = files("imap_smtp_mcp").joinpath("mail-mcp-icon.png").read_bytes()
+
+    @mcp.custom_route(ICON_PATH, methods=["GET"])
+    async def brand_icon(_: Request) -> Response:
+        return Response(icon, media_type="image/png")
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def health(_: Request) -> Response:

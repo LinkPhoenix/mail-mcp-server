@@ -636,6 +636,11 @@ async def test_browser_consent_explains_scopes_and_recovers_without_echoing_cred
         assert consent.status_code == 200
         assert '<html lang="fr">' in consent.text
         assert 'name="viewport"' in consent.text
+        assert 'src="/assets/mail-mcp-icon.png"' in consent.text
+        assert "img-src 'self'" in consent.headers["Content-Security-Policy"]
+        icon = await http.get("/assets/mail-mcp-icon.png")
+        assert icon.status_code == 200 and icon.headers["Content-Type"] == "image/png"
+        assert icon.content.startswith(b"\x89PNG\r\n\x1a\n")
         assert "Autorisation" in consent.text
         assert "Préparer et modifier des brouillons" in consent.text
         assert "Marquer, archiver, copier et déplacer" in consent.text
