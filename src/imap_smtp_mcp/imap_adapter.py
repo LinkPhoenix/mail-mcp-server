@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import imaplib
-import socket
+import random
 import ssl
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Callable
 
 from .config import AppConfig, ProtocolMode
 
@@ -27,18 +28,10 @@ class FolderResolutionError(ImapAdapterError):
     """Raised when configured folders cannot be resolved."""
 
 
-class ImapClient(Protocol):
-    def login(self, user: str, password: str) -> tuple[str, list[bytes]]: ...
-
-    def starttls(self, ssl_context: ssl.SSLContext) -> tuple[str, list[bytes]]: ...
-
-    def list(self) -> tuple[str, list[bytes]]: ...
-
-    def logout(self) -> tuple[str, list[bytes]]: ...
-
+ImapClient = imaplib.IMAP4
 
 ImapFactory = Callable[..., ImapClient]
-StartTlsFactory = Callable[[str, int], ImapClient]
+StartTlsFactory = Callable[..., ImapClient]
 
 
 @dataclass(frozen=True)
@@ -55,14 +48,20 @@ class ImapAdapter:
         ssl_factory: Callable[[], ssl.SSLContext] = ssl.create_default_context,
         imap_ssl_factory: ImapFactory = imaplib.IMAP4_SSL,
         imap_starttls_factory: StartTlsFactory = imaplib.IMAP4,
+        *,
+        timeout: float | None = None,
+        xoauth2: bool = False,
     ) -> None:
         self._config = config
         self._ssl_factory = ssl_factory
         self._imap_ssl_factory = imap_ssl_factory
         self._imap_starttls_factory = imap_starttls_factory
+        self._timeout = timeout
+        self._xoauth2 = xoauth2
 
     def create_ssl_context(self) -> ssl.SSLContext:
         context = self._ssl_factory()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = True
         context.verify_mode = ssl.CERT_REQUIRED
         if self._config.imap_tls_ca_bundle_path:
@@ -73,22 +72,50 @@ class ImapAdapter:
         retries = self._config.imap_max_retries
         context = self.create_ssl_context()
         last_error: Exception | None = None
-        for _ in range(retries + 1):
+        kwargs = {"timeout": self._timeout} if self._timeout is not None else {}
+        for attempt in range(retries + 1):
+            client: ImapClient | None = None
             try:
                 if self._config.imap.mode == ProtocolMode.SSL:
-                    client = self._imap_ssl_factory(self._config.imap.host, self._config.imap.port, ssl_context=context)
+                    client = self._imap_ssl_factory(
+                        self._config.imap.host,
+                        self._config.imap.port,
+                        ssl_context=context,
+                        **kwargs,
+                    )
                 else:
-                    client = self._imap_starttls_factory(self._config.imap.host, self._config.imap.port)
+                    client = self._imap_starttls_factory(
+                        self._config.imap.host, self._config.imap.port, **kwargs
+                    )
                     client.starttls(context)
-                client.login(username, password)
+                if self._xoauth2:
+                    response = f"user={username}\x01auth=Bearer {password}\x01\x01".encode()
+                    client.authenticate("XOAUTH2", lambda challenge: b"" if challenge else response)
+                else:
+                    client.login(
+                        encode_imap_quoted_string(username)
+                        if self._timeout is not None
+                        else username,
+                        password,
+                    )
                 return client
             except ssl.SSLError as exc:
+                _close_failed_client(client)
                 raise ImapTlsError("IMAP TLS verification failed") from exc
-            except (imaplib.IMAP4.error, OSError, socket.timeout) as exc:
+            except (imaplib.IMAP4.error, OSError) as exc:
+                _close_failed_client(client)
                 last_error = exc
+                if self._timeout is not None:
+                    # Production retries transient connection errors only, before any mailbox command.
+                    if isinstance(exc, imaplib.IMAP4.error):
+                        break
+                    if attempt < retries:
+                        time.sleep(random.uniform(0.05, 0.15) * 2**attempt)
                 continue
 
-        raise ImapConnectionError("Unable to establish IMAP connection after retries") from last_error
+        raise ImapConnectionError(
+            "Unable to establish IMAP connection after retries"
+        ) from last_error
 
     @contextmanager
     def session(self, username: str, password: str) -> Iterator[ImapClient]:
@@ -100,8 +127,8 @@ class ImapAdapter:
             if callable(logout):
                 try:
                     logout()
-                except Exception:
-                    pass
+                except OSError, imaplib.IMAP4.error:
+                    _close_failed_client(client)
 
     def list_folders(self, client: ImapClient) -> tuple[str, ...]:
         status, folders_raw = client.list()
@@ -109,6 +136,8 @@ class ImapAdapter:
             raise ImapAdapterError("Failed to list IMAP folders")
         parsed: list[str] = []
         for item in folders_raw:
+            if not isinstance(item, bytes):
+                continue
             decoded = item.decode("utf-8", errors="replace")
             parsed.append(_parse_list_folder_name(decoded))
         return tuple(parsed)
@@ -121,12 +150,23 @@ class ImapAdapter:
             if name not in folders
         ]
         if missing:
-            raise FolderResolutionError(f"Configured folders missing on IMAP server: {', '.join(missing)}")
+            raise FolderResolutionError(
+                f"Configured folders missing on IMAP server: {', '.join(missing)}"
+            )
         return ResolvedFolders(
             folders=folders,
             sent_folder=self._config.sent_folder,
             trash_folder=self._config.trash_folder,
         )
+
+
+def _close_failed_client(client: ImapClient | None) -> None:
+    shutdown = getattr(client, "shutdown", None)
+    if callable(shutdown):
+        try:
+            shutdown()
+        except OSError:
+            pass
 
 
 def _parse_list_folder_name(decoded: str) -> str:

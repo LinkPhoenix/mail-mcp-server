@@ -4,7 +4,6 @@ import re
 
 from .errors import InvalidInputError
 
-
 _SINGLE_UID_RE = re.compile(r"^[1-9][0-9]*$")
 
 

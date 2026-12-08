@@ -1,40 +1,52 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_docker_publish_job_is_gated_after_quality_gates() -> None:
+def test_ci_keeps_quality_and_container_scan_gates() -> None:
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-
-    assert "quality-gates:" in workflow
-    assert "actions/setup-python@v6" in workflow
-    assert "actions/setup-python@v5" not in workflow
-    assert "docker-image:" in workflow
-    assert "needs: quality-gates" in workflow
-    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in workflow
-    assert "pytest -q" in workflow
-
-
-def test_docker_publish_uses_ghcr_and_github_token() -> None:
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-
-    assert "REGISTRY: ghcr.io" in workflow
-    assert "IMAGE_NAME: imap-smtp-mcp" in workflow
-    assert "registry: ${{ env.REGISTRY }}" in workflow
-    assert "username: ${{ github.actor }}" in workflow
-    assert "password: ${{ secrets.GITHUB_TOKEN }}" in workflow
-    assert "${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}" in workflow
-    assert "DOCKERHUB" not in workflow.upper()
+    for check in (
+        "uv sync --locked",
+        "ruff check",
+        "ruff format --check",
+        "mypy src",
+        "pytest -q",
+        "pip-audit",
+        "bandit",
+        "gitleaks",
+        "trivy-action",
+        "cyclonedx-py",
+        "smoke_container.py",
+        "ubuntu-24.04-arm",
+        'exit-code: "1"',
+    ):
+        assert check in workflow
+    assert "--push" not in workflow
+    assert "packages: write" not in workflow
 
 
-def test_docker_publish_keeps_relevant_change_filtering() -> None:
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+def test_release_is_manual_and_security_gated() -> None:
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    for gate in (
+        "workflow_dispatch:",
+        "MAIL_MCP_RELEASE_ENABLED",
+        "github.ref_type == 'tag'",
+        "needs: [validate, analyze]",
+        "environment: release",
+        "ghcr.io/",
+        "linux/amd64,linux/arm64",
+        "cosign sign",
+        "--verify-tag --generate-notes --draft",
+    ):
+        assert gate in workflow
+    assert "  push:" not in workflow
 
-    assert "dorny/paths-filter@v3" in workflow
-    assert "id: changed" in workflow
-    assert "steps.changed.outputs.docker == 'true'" in workflow
-    assert "'Dockerfile'" in workflow
-    assert "'src/**'" in workflow
+
+def test_external_actions_are_pinned_to_full_commits() -> None:
+    for path in (ROOT / ".github/workflows").glob("*.yml"):
+        for target in re.findall(r"uses:\s+([^\s#]+)", path.read_text(encoding="utf-8")):
+            if not target.startswith("./"):
+                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", target), (path, target)

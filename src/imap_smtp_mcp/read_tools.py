@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import re
-from html.parser import HTMLParser
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from email import message_from_bytes
+from email.header import decode_header, make_header
 from email.message import Message
-from typing import Any
+from html.parser import HTMLParser
+from typing import Any, cast
 
 from .attachments import (
     encode_attachment_base64,
@@ -17,15 +19,27 @@ from .attachments import (
 )
 from .capabilities import CapabilityError, ensure_action_enabled
 from .config import AppConfig
-from .errors import BackendUnavailableError, InvalidInputError, NotFoundError, PermissionDisabledError
-from .imap_adapter import ImapAdapter, ImapAdapterError, encode_imap_quoted_string, encode_mailbox_name
+from .errors import (
+    BackendUnavailableError,
+    InvalidInputError,
+    NotFoundError,
+    PermissionDisabledError,
+)
+from .imap_adapter import (
+    ImapAdapter,
+    ImapAdapterError,
+    encode_imap_quoted_string,
+    encode_mailbox_name,
+)
 from .validation import validate_single_message_uid
 
 MAX_RESULTS = 100
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _KEYWORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-_UID_SET_RE = re.compile(r"^(\*|[1-9][0-9]*)(:(\*|[1-9][0-9]*))?(,(\*|[1-9][0-9]*)(:(\*|[1-9][0-9]*))?)*$")
+_UID_SET_RE = re.compile(
+    r"^(\*|[1-9][0-9]*)(:(\*|[1-9][0-9]*))?(,(\*|[1-9][0-9]*)(:(\*|[1-9][0-9]*))?)*$"
+)
 _FETCH_UID_RE = re.compile(rb"\bUID\s+([1-9][0-9]*)\b", re.IGNORECASE)
 _FETCH_SEQUENCE_RE = re.compile(rb"^([1-9][0-9]*)\b")
 _IMAP_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -109,10 +123,14 @@ class EmailAttachmentContent:
 
 
 def _decode_header_field(message: Message, field: str) -> str:
-    return str(message.get(field, "")).strip()
+    value = str(message.get(field, "")).strip()
+    try:
+        return str(make_header(decode_header(value)))
+    except LookupError, ValueError:
+        return value
 
 
-def _select_message_count(data: list[bytes]) -> int:
+def _select_message_count(data: Sequence[bytes | None]) -> int:
     if not data or not data[0]:
         return 0
     try:
@@ -129,7 +147,7 @@ def _fetch_metadata(value: object) -> bytes:
     return b""
 
 
-def _email_summaries_from_fetch(data: list[object]) -> tuple[EmailSummary, ...]:
+def _email_summaries_from_fetch(data: Sequence[object]) -> tuple[EmailSummary, ...]:
     records: list[tuple[int | None, EmailSummary]] = []
     for item in data:
         if not isinstance(item, tuple) or len(item) < 2 or not isinstance(item[1], bytes):
@@ -195,7 +213,11 @@ def _compile_criteria(criteria: Any) -> tuple[str, ...]:
             children = criteria["or"]
             if not isinstance(children, list) or len(children) != 2:
                 raise InvalidInputError("criteria or must contain exactly two operands")
-            return ("OR", _criteria_group(_compile_criteria(children[0])), _criteria_group(_compile_criteria(children[1])))
+            return (
+                "OR",
+                _criteria_group(_compile_criteria(children[0])),
+                _criteria_group(_compile_criteria(children[1])),
+            )
         return ("NOT", _criteria_group(_compile_criteria(criteria["not"])))
 
     criterion_type = criteria.get("type")
@@ -204,7 +226,10 @@ def _compile_criteria(criteria: Any) -> tuple[str, ...]:
     kind = criterion_type.lower()
     if kind in _STRING_CRITERIA:
         _require_only_fields(criteria, {"type", "value"})
-        return (_STRING_CRITERIA[kind], encode_imap_quoted_string(_criteria_text_value(criteria, "value")))
+        return (
+            _STRING_CRITERIA[kind],
+            encode_imap_quoted_string(_criteria_text_value(criteria, "value")),
+        )
     if kind == "header":
         _require_only_fields(criteria, {"type", "name", "value"})
         name = _criteria_text_value(criteria, "name")
@@ -287,8 +312,9 @@ def _extract_plain_text(msg: Message) -> str:
         html_candidate = ""
         for part in msg.walk():
             ctype = part.get_content_type()
-            payload = part.get_payload(decode=True) or b""
-            text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+            if _is_attachment_part(part) or ctype not in ("text/plain", "text/html"):
+                continue
+            text = _text_payload(part)
             if ctype == "text/plain" and text.strip():
                 return text.strip()
             if ctype == "text/html" and text.strip() and not html_candidate:
@@ -297,11 +323,20 @@ def _extract_plain_text(msg: Message) -> str:
             return _html_to_markdown(html_candidate).strip()
         return ""
 
-    payload = msg.get_payload(decode=True) or b""
-    text = payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
+    text = _text_payload(msg)
     if msg.get_content_type() == "text/html":
         return _html_to_markdown(text).strip()
     return text.strip()
+
+
+def _text_payload(part: Message) -> str:
+    payload = part.get_payload(decode=True)
+    if not isinstance(payload, bytes):
+        return ""
+    try:
+        return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+    except LookupError:
+        return payload.decode("utf-8", errors="replace")
 
 
 def _is_attachment_part(part: Message) -> bool:
@@ -322,7 +357,9 @@ def _attachment_payload(part: Message) -> bytes | None:
     return None
 
 
-def _attachment_summaries(msg: Message, config: AppConfig | None) -> tuple[EmailAttachmentSummary, ...]:
+def _attachment_summaries(
+    msg: Message, config: AppConfig | None
+) -> tuple[EmailAttachmentSummary, ...]:
     policy = config.attachment_policy if config else None
     out: list[EmailAttachmentSummary] = []
     for index, part in enumerate(msg.walk()):
@@ -403,7 +440,11 @@ class _SimpleMarkdownHTMLParser(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         tag = tag.lower()
-        if self._ignored_depth or tag in _HTML_IGNORED_CONTAINER_TAGS or tag in _HTML_IGNORED_VOID_TAGS:
+        if (
+            self._ignored_depth
+            or tag in _HTML_IGNORED_CONTAINER_TAGS
+            or tag in _HTML_IGNORED_VOID_TAGS
+        ):
             return
         if tag == "br":
             self.parts.append("\n")
@@ -463,9 +504,13 @@ class ReadOnlyMailboxService:
                 imap_phase = "list"
                 return self._imap_adapter.list_folders(client)
         except ImapAdapterError as exc:
-            raise BackendUnavailableError("IMAP backend unavailable", metadata={"imap_phase": imap_phase}) from exc
+            raise BackendUnavailableError(
+                "IMAP backend unavailable", metadata={"imap_phase": imap_phase}
+            ) from exc
 
-    def search_emails(self, username: str, password: str, folder: str, criteria: Any, limit: int = 50) -> tuple[str, ...]:
+    def search_emails(
+        self, username: str, password: str, folder: str, criteria: Any, limit: int = 50
+    ) -> tuple[str, ...]:
         self._enforce_action("search_emails")
         folder_name = _validate_nonempty_single_line("folder", folder)
         if limit <= 0 or limit > MAX_RESULTS:
@@ -480,15 +525,33 @@ class ReadOnlyMailboxService:
                 status, _ = client.select(encode_mailbox_name(folder_name))
                 if status != "OK":
                     raise NotFoundError(f"Folder not found: {folder_name}")
-                status, ids = client.uid("search", None, *search_args)
+                status, ids = client.uid("search", cast(Any, None), *search_args)
                 if status != "OK":
-                    raise BackendUnavailableError("IMAP search failed", metadata={"imap_phase": "search", "folder": folder_name, "criteria": criteria_text, "limit": str(limit)})
+                    raise BackendUnavailableError(
+                        "IMAP search failed",
+                        metadata={
+                            "imap_phase": "search",
+                            "folder": folder_name,
+                            "criteria": criteria_text,
+                            "limit": str(limit),
+                        },
+                    )
                 all_ids = ids[0].decode("utf-8").split() if ids and ids[0] else []
                 return tuple(all_ids[:limit])
         except ImapAdapterError as exc:
-            raise BackendUnavailableError("IMAP backend unavailable", metadata={"imap_phase": imap_phase, "folder": folder_name, "criteria": criteria_text, "limit": str(limit)}) from exc
+            raise BackendUnavailableError(
+                "IMAP backend unavailable",
+                metadata={
+                    "imap_phase": imap_phase,
+                    "folder": folder_name,
+                    "criteria": criteria_text,
+                    "limit": str(limit),
+                },
+            ) from exc
 
-    def list_emails(self, username: str, password: str, folder: str, offset: int = 0, limit: int = 20) -> tuple[EmailSummary, ...]:
+    def list_emails(
+        self, username: str, password: str, folder: str, offset: int = 0, limit: int = 20
+    ) -> tuple[EmailSummary, ...]:
         self._enforce_action("list_emails")
         folder_name = _validate_nonempty_single_line("folder", folder)
         if offset < 0:
@@ -510,14 +573,34 @@ class ReadOnlyMailboxService:
                 end_sequence = message_count - offset
                 start_sequence = max(1, end_sequence - limit + 1)
                 sequence_set = f"{start_sequence}:{end_sequence}"
-                status, data = client.fetch(sequence_set, "(UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])")
+                status, data = client.fetch(
+                    sequence_set, "(UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])"
+                )
                 if status != "OK":
-                    raise BackendUnavailableError("IMAP list failed", metadata={"imap_phase": "fetch", "folder": folder_name, "offset": str(offset), "limit": str(limit)})
+                    raise BackendUnavailableError(
+                        "IMAP list failed",
+                        metadata={
+                            "imap_phase": "fetch",
+                            "folder": folder_name,
+                            "offset": str(offset),
+                            "limit": str(limit),
+                        },
+                    )
                 return _email_summaries_from_fetch(data)
         except ImapAdapterError as exc:
-            raise BackendUnavailableError("IMAP backend unavailable", metadata={"imap_phase": imap_phase, "folder": folder_name, "offset": str(offset), "limit": str(limit)}) from exc
+            raise BackendUnavailableError(
+                "IMAP backend unavailable",
+                metadata={
+                    "imap_phase": imap_phase,
+                    "folder": folder_name,
+                    "offset": str(offset),
+                    "limit": str(limit),
+                },
+            ) from exc
 
-    def read_email(self, username: str, password: str, folder: str, uid: str, max_chars: int = 20000) -> ReadEmailResult:
+    def read_email(
+        self, username: str, password: str, folder: str, uid: str, max_chars: int = 20000
+    ) -> ReadEmailResult:
         self._enforce_action("read_email")
         folder_name = _validate_nonempty_single_line("folder", folder)
         uid_value = validate_single_message_uid("uid", uid)
@@ -552,9 +635,14 @@ class ReadOnlyMailboxService:
                     attachments=_attachment_summaries(msg, self._config),
                 )
         except ImapAdapterError as exc:
-            raise BackendUnavailableError("IMAP backend unavailable", metadata={"imap_phase": imap_phase, "folder": folder_name, "uid": uid_value}) from exc
+            raise BackendUnavailableError(
+                "IMAP backend unavailable",
+                metadata={"imap_phase": imap_phase, "folder": folder_name, "uid": uid_value},
+            ) from exc
 
-    def get_email_headers(self, username: str, password: str, folder: str, uid: str, max_chars: int = 20000) -> EmailHeadersResult:
+    def get_email_headers(
+        self, username: str, password: str, folder: str, uid: str, max_chars: int = 20000
+    ) -> EmailHeadersResult:
         self._enforce_action("read_email")
         folder_name = _validate_nonempty_single_line("folder", folder)
         uid_value = validate_single_message_uid("uid", uid)
@@ -575,18 +663,28 @@ class ReadOnlyMailboxService:
 
                 raw = data[0][1]
                 if not isinstance(raw, bytes):
-                    raise BackendUnavailableError("IMAP header fetch returned invalid data", metadata={"imap_phase": "fetch", "folder": folder_name, "uid": uid_value})
+                    raise BackendUnavailableError(
+                        "IMAP header fetch returned invalid data",
+                        metadata={"imap_phase": "fetch", "folder": folder_name, "uid": uid_value},
+                    )
                 decoded = raw.decode("utf-8", errors="replace")
                 truncated = len(decoded) > max_chars
                 raw_headers = decoded
                 if truncated:
                     raw_headers = raw_headers[:max_chars]
 
-                return EmailHeadersResult(uid=uid_value, raw_headers=raw_headers, truncated=truncated)
+                return EmailHeadersResult(
+                    uid=uid_value, raw_headers=raw_headers, truncated=truncated
+                )
         except ImapAdapterError as exc:
-            raise BackendUnavailableError("IMAP backend unavailable", metadata={"imap_phase": imap_phase, "folder": folder_name, "uid": uid_value}) from exc
+            raise BackendUnavailableError(
+                "IMAP backend unavailable",
+                metadata={"imap_phase": imap_phase, "folder": folder_name, "uid": uid_value},
+            ) from exc
 
-    def get_email_attachment(self, username: str, password: str, folder: str, uid: str, attachment_id: str) -> EmailAttachmentContent:
+    def get_email_attachment(
+        self, username: str, password: str, folder: str, uid: str, attachment_id: str
+    ) -> EmailAttachmentContent:
         self._enforce_action("read_email")
         folder_name = _validate_nonempty_single_line("folder", folder)
         uid_value = validate_single_message_uid("uid", uid)
@@ -612,7 +710,9 @@ class ReadOnlyMailboxService:
                 if payload is None:
                     raise InvalidInputError("attachment payload could not be decoded")
                 if self._config is not None:
-                    validate_attachment_allowed(filename, content_type, len(payload), self._config.attachment_policy)
+                    validate_attachment_allowed(
+                        filename, content_type, len(payload), self._config.attachment_policy
+                    )
                 return EmailAttachmentContent(
                     filename=validate_attachment_filename(filename),
                     content_type=content_type,
@@ -620,4 +720,7 @@ class ReadOnlyMailboxService:
                     content_base64=encode_attachment_base64(payload),
                 )
         except ImapAdapterError as exc:
-            raise BackendUnavailableError("IMAP backend unavailable", metadata={"imap_phase": imap_phase, "folder": folder_name, "uid": uid_value}) from exc
+            raise BackendUnavailableError(
+                "IMAP backend unavailable",
+                metadata={"imap_phase": imap_phase, "folder": folder_name, "uid": uid_value},
+            ) from exc

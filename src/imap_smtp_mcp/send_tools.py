@@ -22,7 +22,9 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class SendEmailService:
-    def __init__(self, smtp_adapter: SmtpAdapter, imap_adapter: ImapAdapter, config: AppConfig) -> None:
+    def __init__(
+        self, smtp_adapter: SmtpAdapter, imap_adapter: ImapAdapter, config: AppConfig
+    ) -> None:
         self._smtp_adapter = smtp_adapter
         self._imap_adapter = imap_adapter
         self._config = config
@@ -59,9 +61,16 @@ class SendEmailService:
             if not EMAIL_PATTERN.match(to_addr):
                 raise InvalidInputError(f"invalid recipient address: {to_addr}")
         if len(attachments) > self._config.attachment_policy.max_count:
-            raise InvalidInputError(f"at most {self._config.attachment_policy.max_count} attachments are allowed")
+            raise InvalidInputError(
+                f"at most {self._config.attachment_policy.max_count} attachments are allowed"
+            )
         for attachment in attachments:
-            validate_attachment_allowed(attachment.filename, attachment.content_type, len(attachment.content), self._config.attachment_policy)
+            validate_attachment_allowed(
+                attachment.filename,
+                attachment.content_type,
+                len(attachment.content),
+                self._config.attachment_policy,
+            )
 
         msg = EmailMessage()
         if from_display_name:
@@ -75,7 +84,9 @@ class SendEmailService:
         msg.set_content(body_text)
         for attachment in attachments:
             maintype, subtype = attachment.content_type.split("/", 1)
-            msg.add_attachment(attachment.content, maintype=maintype, subtype=subtype, filename=attachment.filename)
+            msg.add_attachment(
+                attachment.content, maintype=maintype, subtype=subtype, filename=attachment.filename
+            )
 
         try:
             with self._smtp_adapter.session(smtp_username, smtp_password) as smtp_client:
@@ -86,12 +97,18 @@ class SendEmailService:
         if append_to_sent:
             try:
                 with self._imap_adapter.session(imap_username, imap_password) as imap_client:
-                    imap_client.append(encode_mailbox_name(self._config.sent_folder), None, None, msg.as_bytes())
+                    imap_client.append(
+                        encode_mailbox_name(self._config.sent_folder), None, None, msg.as_bytes()
+                    )
             except Exception as exc:
-                raise BackendUnavailableError("Email sent but failed to append to sent folder") from exc
+                raise BackendUnavailableError(
+                    "Email sent but failed to append to sent folder"
+                ) from exc
 
 
-def parse_outbound_attachments(raw_attachments: Any, config: AppConfig) -> tuple[AttachmentData, ...]:
+def parse_outbound_attachments(
+    raw_attachments: Any, config: AppConfig
+) -> tuple[AttachmentData, ...]:
     if raw_attachments is None:
         return ()
     if not isinstance(raw_attachments, list):

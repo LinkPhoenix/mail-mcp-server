@@ -9,12 +9,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import imaplib
 import json
 import os
 import re
 import secrets
 import socket
-import imaplib
 import ssl
 import subprocess
 import sys
@@ -87,7 +87,9 @@ class MCPClient:
 
 def _manual_gate() -> None:
     if not sys.stdin.isatty():
-        raise RuntimeError("Refusing to run: interactive TTY required (piped input is not accepted).")
+        raise RuntimeError(
+            "Refusing to run: interactive TTY required (piped input is not accepted)."
+        )
 
     print("=" * 72)
     print("DANGER: THIS WILL CREATE, MOVE, DELETE, AND EXPUNGE EMAILS")
@@ -139,20 +141,35 @@ def _safe_delete_folder(client: MCPClient, folder: str) -> None:
         print(f"  cleanup warning: could not delete temporary folder {folder}: {exc}")
 
 
-def _find_marker_uid(client: MCPClient, folder: str, marker: str, args: SuiteConfig, *, step: str, limit: int = 20) -> str:
+def _find_marker_uid(
+    client: MCPClient, folder: str, marker: str, args: SuiteConfig, *, step: str, limit: int = 20
+) -> str:
     for _ in range(args.poll_attempts):
-        uids = _extract_uids(client.call_tool("search_emails", {"folder": folder, "criteria": _text_criteria(marker), "limit": limit}))
+        uids = _extract_uids(
+            client.call_tool(
+                "search_emails",
+                {"folder": folder, "criteria": _text_criteria(marker), "limit": limit},
+            )
+        )
         if uids:
             return uids[-1]
         time.sleep(args.poll_interval_seconds)
     raise RuntimeError(f"Could not find marker UID for {step} in folder {folder}: {marker}")
 
 
-def _assert_marker_absent(client: MCPClient, folder: str, marker: str, args: SuiteConfig, *, step: str) -> None:
+def _assert_marker_absent(
+    client: MCPClient, folder: str, marker: str, args: SuiteConfig, *, step: str
+) -> None:
     for _ in range(args.poll_attempts):
-        uids = _extract_uids(client.call_tool("search_emails", {"folder": folder, "criteria": _text_criteria(marker), "limit": 5}))
+        uids = _extract_uids(
+            client.call_tool(
+                "search_emails", {"folder": folder, "criteria": _text_criteria(marker), "limit": 5}
+            )
+        )
         if uids:
-            raise RuntimeError(f"Unexpected marker UID for {step} in folder {folder}: {marker} -> {uids}")
+            raise RuntimeError(
+                f"Unexpected marker UID for {step} in folder {folder}: {marker} -> {uids}"
+            )
         time.sleep(args.poll_interval_seconds)
 
 
@@ -181,7 +198,9 @@ def _free_port() -> int:
 def load_suite_config() -> SuiteConfig:
     port = _env_int("MCP_COMPAT_PORT", _free_port())
     base_url = os.getenv("MCP_COMPAT_PUBLIC_BASE_URL", f"http://127.0.0.1:{port}")
-    command = tuple(os.getenv("MCP_COMPAT_SERVER_COMMAND", f"{sys.executable} -m imap_smtp_mcp.server").split())
+    command = tuple(
+        os.getenv("MCP_COMPAT_SERVER_COMMAND", f"{sys.executable} -m imap_smtp_mcp.server").split()
+    )
     return SuiteConfig(
         server_command=command,
         host=os.getenv("MCP_COMPAT_HOST", "127.0.0.1"),
@@ -202,7 +221,8 @@ def load_suite_config() -> SuiteConfig:
         poll_attempts=_env_int("MCP_COMPAT_POLL_ATTEMPTS", 10),
         poll_interval_seconds=_env_int("MCP_COMPAT_POLL_INTERVAL_SECONDS", 3),
         http_timeout_seconds=_env_int("MCP_COMPAT_HTTP_TIMEOUT_SECONDS", 120),
-        use_existing_server=os.getenv("MCP_COMPAT_USE_EXISTING_SERVER", "").lower() in {"1", "true", "yes", "on"},
+        use_existing_server=os.getenv("MCP_COMPAT_USE_EXISTING_SERVER", "").lower()
+        in {"1", "true", "yes", "on"},
     )
 
 
@@ -217,7 +237,10 @@ def _server_env(config: SuiteConfig, audit_dir: str) -> dict[str, str]:
             "MCP_ALLOW_INSECURE_PUBLIC_URL": "true",
             "OAUTH_ISSUER": config.public_base_url,
             "OAUTH_AUDIENCE": config.public_base_url,
-            "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": os.getenv("OAUTH_ALLOWED_REDIRECT_URI_PATTERNS", r"https://chatgpt\.com/connector/oauth/manual-compat"),
+            "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": os.getenv(
+                "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS",
+                r"https://chatgpt\.com/connector/oauth/manual-compat",
+            ),
             "OAUTH_SIGNING_KEY": os.getenv("OAUTH_SIGNING_KEY", secrets.token_urlsafe(32)),
             "OAUTH_COOKIE_SECRET": os.getenv("OAUTH_COOKIE_SECRET", secrets.token_urlsafe(32)),
             "OAUTH_ENCRYPTION_KEY": os.getenv("OAUTH_ENCRYPTION_KEY", _fernet_key()),
@@ -283,7 +306,9 @@ def _append_direct_blocked_attachment_message(config: SuiteConfig, marker: str) 
         client = imaplib.IMAP4(config.imap_host, config.imap_port)
         client.starttls(ssl_context=context)
     else:
-        raise RuntimeError(f"Unsupported IMAP_MODE for direct attachment fixture: {config.imap_mode}")
+        raise RuntimeError(
+            f"Unsupported IMAP_MODE for direct attachment fixture: {config.imap_mode}"
+        )
     try:
         client.login(config.imap_username, config.imap_password)
         status, data = client.append(config.inbox_folder, None, None, msg.as_bytes())
@@ -296,23 +321,35 @@ def _append_direct_blocked_attachment_message(config: SuiteConfig, marker: str) 
 def _first_attachment_by_filename(read_result: Any, filename: str) -> dict[str, Any]:
     if not isinstance(read_result, dict) or not isinstance(read_result.get("attachments"), list):
         raise RuntimeError("read_email response did not include attachments metadata")
-    matches = [item for item in read_result["attachments"] if isinstance(item, dict) and item.get("filename") == filename]
+    matches = [
+        item
+        for item in read_result["attachments"]
+        if isinstance(item, dict) and item.get("filename") == filename
+    ]
     if not matches:
-        raise RuntimeError(f"Could not find attachment metadata for {filename}: {read_result.get('attachments')}")
+        raise RuntimeError(
+            f"Could not find attachment metadata for {filename}: {read_result.get('attachments')}"
+        )
     return matches[0]
 
 
-def _expect_tool_failure(client: MCPClient, name: str, arguments: dict[str, Any], expected: str) -> None:
+def _expect_tool_failure(
+    client: MCPClient, name: str, arguments: dict[str, Any], expected: str
+) -> None:
     try:
         client.call_tool(name, arguments)
     except RuntimeError as exc:
         if expected not in str(exc):
-            raise RuntimeError(f"Expected {name} failure to include {expected!r}, got: {exc}") from exc
+            raise RuntimeError(
+                f"Expected {name} failure to include {expected!r}, got: {exc}"
+            ) from exc
         return
     raise RuntimeError(f"Expected MCP tool {name} to fail")
 
 
-def _wait_ready(base_url: str, proc: subprocess.Popen[str], redaction_values: tuple[str, ...] = ()) -> None:
+def _wait_ready(
+    base_url: str, proc: subprocess.Popen[str], redaction_values: tuple[str, ...] = ()
+) -> None:
     deadline = time.time() + 20
     last_error: Exception | None = None
     while time.time() < deadline:
@@ -360,7 +397,9 @@ def _redact(value: str, secrets_to_redact: tuple[str, ...]) -> str:
     return redacted
 
 
-def _request_json(method: str, url: str, payload: dict[str, Any] | None, *, headers: dict[str, str] | None = None) -> dict[str, Any]:
+def _request_json(
+    method: str, url: str, payload: dict[str, Any] | None, *, headers: dict[str, str] | None = None
+) -> dict[str, Any]:
     body = None if payload is None else json.dumps(payload)
     request_headers = {"Content-Type": "application/json"}
     if headers:
@@ -371,14 +410,18 @@ def _request_json(method: str, url: str, payload: dict[str, Any] | None, *, head
     return json.loads(raw or "{}")
 
 
-def _request_form(method: str, url: str, form: dict[str, str], *, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], str]:
+def _request_form(
+    method: str, url: str, form: dict[str, str], *, headers: dict[str, str] | None = None
+) -> tuple[int, dict[str, str], str]:
     request_headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if headers:
         request_headers.update(headers)
     return _request_raw(method, url, urlencode(form), headers=request_headers)
 
 
-def _request_raw(method: str, url: str, body: str | None, *, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], str]:
+def _request_raw(
+    method: str, url: str, body: str | None, *, headers: dict[str, str] | None = None
+) -> tuple[int, dict[str, str], str]:
     parsed = urlparse(url)
     conn = _http_connection(parsed)
     conn.request(method, _path_with_query(parsed), body=body, headers=headers or {})
@@ -396,7 +439,9 @@ def _path_with_query(parsed) -> str:
 
 
 def _http_connection(parsed):
-    conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    conn_cls = (
+        http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    )
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     return conn_cls(parsed.hostname, port, timeout=_http_timeout_seconds())
 
@@ -409,10 +454,17 @@ def _oauth_token(config: SuiteConfig) -> str:
     client = _request_json(
         "POST",
         f"{config.public_base_url}/oauth/register",
-        {"redirect_uris": ["https://chatgpt.com/connector/oauth/manual-compat"], "client_name": "Manual MCP Compatibility Suite"},
+        {
+            "redirect_uris": ["https://chatgpt.com/connector/oauth/manual-compat"],
+            "client_name": "Manual MCP Compatibility Suite",
+        },
     )
     verifier = secrets.token_urlsafe(32)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .decode("ascii")
+        .rstrip("=")
+    )
     query = urlencode(
         {
             "response_type": "code",
@@ -525,7 +577,9 @@ def _run_mail_flow(client: MCPClient, args: SuiteConfig) -> None:
         client.call_tool("create_folder", {"folder": created_folder})
         cleanup_folder = created_folder
         print("[3/20] rename_folder")
-        client.call_tool("rename_folder", {"source_folder": created_folder, "target_folder": test_folder})
+        client.call_tool(
+            "rename_folder", {"source_folder": created_folder, "target_folder": test_folder}
+        )
         cleanup_folder = test_folder
 
         print("[4/20] send_email (self-addressed with allowed attachment)")
@@ -541,37 +595,62 @@ def _run_mail_flow(client: MCPClient, args: SuiteConfig) -> None:
                     {
                         "filename": ALLOWED_ATTACHMENT_FILENAME,
                         "content_type": "text/plain",
-                        "content_base64": base64.b64encode(attachment_text.encode("utf-8")).decode("ascii"),
+                        "content_base64": base64.b64encode(attachment_text.encode("utf-8")).decode(
+                            "ascii"
+                        ),
                     }
                 ],
             },
         )
 
         print("[5/20] search_emails")
-        found_uid = _find_marker_uid(client, args.inbox_folder, marker, args, step="initial inbox search", limit=10)
+        found_uid = _find_marker_uid(
+            client, args.inbox_folder, marker, args, step="initial inbox search", limit=10
+        )
 
         print("[6/20] list_emails")
-        listed = client.call_tool("list_emails", {"folder": args.inbox_folder, "offset": 0, "limit": 50})
+        listed = client.call_tool(
+            "list_emails", {"folder": args.inbox_folder, "offset": 0, "limit": 50}
+        )
         listed_items = listed.get("emails", []) if isinstance(listed, dict) else listed
-        print(f"  listed response length: {len(listed_items) if isinstance(listed_items, list) else 'n/a'}")
+        print(
+            f"  listed response length: {len(listed_items) if isinstance(listed_items, list) else 'n/a'}"
+        )
 
         print("[7/20] read_email and allowed attachment metadata")
-        read_result = client.call_tool("read_email", {"folder": args.inbox_folder, "uid": found_uid, "max_chars": 50000})
+        read_result = client.call_tool(
+            "read_email", {"folder": args.inbox_folder, "uid": found_uid, "max_chars": 50000}
+        )
         if marker not in json.dumps(read_result):
             raise RuntimeError("Read-email payload did not contain expected marker text.")
-        sender = _extract_email_address(str(read_result.get("from_address", ""))) if isinstance(read_result, dict) else ""
+        sender = (
+            _extract_email_address(str(read_result.get("from_address", "")))
+            if isinstance(read_result, dict)
+            else ""
+        )
         if sender and sender.lower() != args.sender_email.lower():
             raise RuntimeError(f"Unexpected sender address: {sender} != {args.sender_email}")
         allowed_attachment = _first_attachment_by_filename(read_result, ALLOWED_ATTACHMENT_FILENAME)
-        if allowed_attachment.get("retrievable") is not True or allowed_attachment.get("blocked_reason") is not None:
-            raise RuntimeError(f"Allowed attachment was not marked retrievable: {allowed_attachment}")
+        if (
+            allowed_attachment.get("retrievable") is not True
+            or allowed_attachment.get("blocked_reason") is not None
+        ):
+            raise RuntimeError(
+                f"Allowed attachment was not marked retrievable: {allowed_attachment}"
+            )
 
         print("[8/20] get_email_attachment allowed attachment")
         retrieved = client.call_tool(
             "get_email_attachment",
-            {"folder": args.inbox_folder, "uid": found_uid, "attachment_id": str(allowed_attachment["attachment_id"])},
+            {
+                "folder": args.inbox_folder,
+                "uid": found_uid,
+                "attachment_id": str(allowed_attachment["attachment_id"]),
+            },
         )
-        decoded_attachment = base64.b64decode(str(retrieved.get("content_base64", ""))).decode("utf-8")
+        decoded_attachment = base64.b64decode(str(retrieved.get("content_base64", ""))).decode(
+            "utf-8"
+        )
         if decoded_attachment != attachment_text:
             raise RuntimeError("Retrieved allowed attachment content did not match sent content.")
 
@@ -593,52 +672,114 @@ def _run_mail_flow(client: MCPClient, args: SuiteConfig) -> None:
             },
             "blocked",
         )
-        _assert_marker_absent(client, args.inbox_folder, blocked_send_marker, args, step="blocked attachment send")
+        _assert_marker_absent(
+            client, args.inbox_folder, blocked_send_marker, args, step="blocked attachment send"
+        )
 
         print("[10/20] direct IMAP fixture with blocked inbound attachments")
         _append_direct_blocked_attachment_message(args, blocked_marker)
-        blocked_uid = _find_marker_uid(client, args.inbox_folder, blocked_marker, args, step="blocked attachment fixture", limit=10)
-        blocked_read = client.call_tool("read_email", {"folder": args.inbox_folder, "uid": blocked_uid, "max_chars": 50000})
+        blocked_uid = _find_marker_uid(
+            client,
+            args.inbox_folder,
+            blocked_marker,
+            args,
+            step="blocked attachment fixture",
+            limit=10,
+        )
+        blocked_read = client.call_tool(
+            "read_email", {"folder": args.inbox_folder, "uid": blocked_uid, "max_chars": 50000}
+        )
         blocked_html = _first_attachment_by_filename(blocked_read, BLOCKED_HTML_ATTACHMENT_FILENAME)
         blocked_js = _first_attachment_by_filename(blocked_read, BLOCKED_JS_ATTACHMENT_FILENAME)
-        if blocked_html.get("retrievable") is not False or blocked_js.get("retrievable") is not False:
-            attachments = blocked_read.get("attachments") if isinstance(blocked_read, dict) else blocked_read
+        if (
+            blocked_html.get("retrievable") is not False
+            or blocked_js.get("retrievable") is not False
+        ):
+            attachments = (
+                blocked_read.get("attachments") if isinstance(blocked_read, dict) else blocked_read
+            )
             raise RuntimeError(f"Blocked attachments were not marked blocked: {attachments}")
         _expect_tool_failure(
             client,
             "get_email_attachment",
-            {"folder": args.inbox_folder, "uid": blocked_uid, "attachment_id": str(blocked_html["attachment_id"])},
+            {
+                "folder": args.inbox_folder,
+                "uid": blocked_uid,
+                "attachment_id": str(blocked_html["attachment_id"]),
+            },
             "blocked",
         )
 
         print("[11/20] copy_email")
-        copy_uid = _find_marker_uid(client, args.inbox_folder, marker, args, step="copy_email", limit=10)
-        client.call_tool("copy_email", {"source_folder": args.inbox_folder, "target_folder": test_folder, "uid": copy_uid})
+        copy_uid = _find_marker_uid(
+            client, args.inbox_folder, marker, args, step="copy_email", limit=10
+        )
+        client.call_tool(
+            "copy_email",
+            {"source_folder": args.inbox_folder, "target_folder": test_folder, "uid": copy_uid},
+        )
         print("[12/20] move_email")
-        move_uid = _find_marker_uid(client, args.inbox_folder, marker, args, step="move_email", limit=10)
-        client.call_tool("move_email", {"source_folder": args.inbox_folder, "target_folder": test_folder, "uid": move_uid})
+        move_uid = _find_marker_uid(
+            client, args.inbox_folder, marker, args, step="move_email", limit=10
+        )
+        client.call_tool(
+            "move_email",
+            {"source_folder": args.inbox_folder, "target_folder": test_folder, "uid": move_uid},
+        )
 
         print("[13/20] search copied/moved in test folder")
-        moved_uids = _extract_uids(client.call_tool("search_emails", {"folder": test_folder, "criteria": _text_criteria(marker), "limit": 20}))
+        moved_uids = _extract_uids(
+            client.call_tool(
+                "search_emails",
+                {"folder": test_folder, "criteria": _text_criteria(marker), "limit": 20},
+            )
+        )
         if not moved_uids:
             raise RuntimeError("Could not find message in target test folder after move/copy.")
         test_uid = moved_uids[-1]
 
         print("[14/20] mark_read_state true/false")
-        client.call_tool("mark_read_state", {"folder": test_folder, "uid": test_uid, "is_read": True})
-        client.call_tool("mark_read_state", {"folder": test_folder, "uid": test_uid, "is_read": False})
+        client.call_tool(
+            "mark_read_state", {"folder": test_folder, "uid": test_uid, "is_read": True}
+        )
+        client.call_tool(
+            "mark_read_state", {"folder": test_folder, "uid": test_uid, "is_read": False}
+        )
         print("[15/20] move_to_trash")
         for uid in moved_uids:
             client.call_tool("move_to_trash", {"source_folder": test_folder, "uid": uid})
         print("[16/20] delete_email_permanent")
-        trash_uids = _extract_uids(client.call_tool("search_emails", {"folder": args.trash_folder, "criteria": _text_criteria(marker), "limit": 20}))
+        trash_uids = _extract_uids(
+            client.call_tool(
+                "search_emails",
+                {"folder": args.trash_folder, "criteria": _text_criteria(marker), "limit": 20},
+            )
+        )
         for uid in trash_uids:
             client.call_tool("delete_email_permanent", {"folder": args.trash_folder, "uid": uid})
         print("[17/20] cleanup blocked inbound fixture")
-        blocked_cleanup_uids = _extract_uids(client.call_tool("search_emails", {"folder": args.inbox_folder, "criteria": _text_criteria(blocked_marker), "limit": 20}))
+        blocked_cleanup_uids = _extract_uids(
+            client.call_tool(
+                "search_emails",
+                {
+                    "folder": args.inbox_folder,
+                    "criteria": _text_criteria(blocked_marker),
+                    "limit": 20,
+                },
+            )
+        )
         for uid in blocked_cleanup_uids:
             client.call_tool("move_to_trash", {"source_folder": args.inbox_folder, "uid": uid})
-        blocked_trash_uids = _extract_uids(client.call_tool("search_emails", {"folder": args.trash_folder, "criteria": _text_criteria(blocked_marker), "limit": 20}))
+        blocked_trash_uids = _extract_uids(
+            client.call_tool(
+                "search_emails",
+                {
+                    "folder": args.trash_folder,
+                    "criteria": _text_criteria(blocked_marker),
+                    "limit": 20,
+                },
+            )
+        )
         for uid in blocked_trash_uids:
             client.call_tool("delete_email_permanent", {"folder": args.trash_folder, "uid": uid})
         print("[18/20] empty_trash")

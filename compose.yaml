@@ -1,0 +1,53 @@
+services:
+  mail-mcp:
+    image: ${MAIL_IMAGE:-mail-mcp-server:0.2.0}
+    build: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 70s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    pids_limit: 96
+    mem_limit: ${MAIL_MEMORY_LIMIT:-256m}
+    cpus: ${MAIL_CPU_LIMIT:-1.0}
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PUBLIC_BASE_URL: https://${MAIL_HOSTNAME:-mail-mcp.example.com}
+      MAIL_PROVIDER: ${MAIL_PROVIDER:-gmx}
+      OAUTH_ALLOWED_EMAILS: ${OAUTH_ALLOWED_EMAILS:-}
+      OAUTH_ALLOWED_EMAIL_DOMAINS: ${OAUTH_ALLOWED_EMAIL_DOMAINS:-}
+      OAUTH_ALLOWED_REDIRECT_URIS: ${OAUTH_ALLOWED_REDIRECT_URIS:-}
+      OAUTH_SIGNING_KEY_FILE: /run/secrets/signing_key
+      OAUTH_COOKIE_SECRET_FILE: /run/secrets/cookie_key
+      OAUTH_ENCRYPTION_KEY_FILE: /run/secrets/fernet_key
+      MAIL_ENABLE_ACTIONS: ${MAIL_ENABLE_ACTIONS:-}
+      MAIL_PRIVATE_NETWORKS: ${MAIL_PRIVATE_NETWORKS:-}
+      MAIL_TRUSTED_PROXIES: ${MAIL_TRUSTED_PROXIES:-}
+      MAIL_IMAP_XOAUTH2: ${MAIL_IMAP_XOAUTH2:-false}
+      MAIL_SMTP_XOAUTH2: ${MAIL_SMTP_XOAUTH2:-false}
+      MAIL_APPEND_SENT: ${MAIL_APPEND_SENT:-false}
+    volumes:
+      - mail-state:/var/lib/mail-mcp
+    secrets:
+      - signing_key
+      - cookie_key
+      - fernet_key
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  mail-state:
+
+secrets:
+  signing_key:
+    file: ${MAIL_SECRETS_DIR:-./secrets}/signing_key
+  cookie_key:
+    file: ${MAIL_SECRETS_DIR:-./secrets}/cookie_key
+  fernet_key:
+    file: ${MAIL_SECRETS_DIR:-./secrets}/fernet_key

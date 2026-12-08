@@ -1,96 +1,66 @@
 name: CI
-
 on:
   push:
-    branches: ["**"]
   pull_request:
+  workflow_call:
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: imap-smtp-mcp
+permissions:
+  contents: read
 
 jobs:
-  quality-gates:
+  quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.12"
-      - name: Install dependencies
+          persist-credentials: false
+      - name: Scan tracked source for credentials
         run: |
-          python -m pip install --upgrade pip
-          pip install -e .[dev]
-      - name: Lint gate
-        run: ruff check .
-      - name: Type gate
-        run: mypy src
-      - name: Unit tests
-        run: pytest -q
+          docker run --rm --network none -v "$PWD:/repo:ro"             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f             dir /repo --redact --no-banner
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.8"
+      - run: uv sync --locked --group audit
+      - run: uv run --locked ruff check src tests/test_modern_server.py tests/test_mail_wire.py tests/test_ci_workflow.py tests/test_docs_and_env.py scripts
+      - run: uv run --locked ruff format --check src tests/test_modern_server.py tests/test_mail_wire.py tests/test_ci_workflow.py tests/test_docs_and_env.py scripts
+      - run: uv run --locked mypy src
+      - run: uv run --locked pytest -q --cov=imap_smtp_mcp.oauth --cov=imap_smtp_mcp.oauth_http --cov=imap_smtp_mcp.drafts --cov-report=term-missing --cov-fail-under=90
+      - name: Static security review
+        run: uv run --locked --group audit bandit --severity-level medium -q -c pyproject.toml -r src
+      - name: Dependency audit and CycloneDX SBOM
+        run: |
+          mkdir -p artifacts
+          uv export --quiet --locked --no-dev --no-emit-project --output-file artifacts/runtime-requirements.txt
+          uv run --locked --group audit pip-audit --require-hashes -r artifacts/runtime-requirements.txt --progress-spinner off
+          uv run --locked --group audit cyclonedx-py requirements artifacts/runtime-requirements.txt --output-file artifacts/runtime.cdx.json --output-reproducible
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dependency-sbom
+          path: artifacts/runtime.cdx.json
+          if-no-files-found: error
 
-  docker-image:
-    name: Docker image (main only)
-    needs: quality-gates
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
+  container:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Detect docker-relevant changes
-        id: changed
-        uses: dorny/paths-filter@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          filters: |
-            docker:
-              - 'Dockerfile'
-              - 'docker-compose.yml'
-              - 'pyproject.toml'
-              - 'src/**'
-              - '.github/workflows/ci.yml'
-
-      - name: Set up QEMU
-        if: steps.changed.outputs.docker == 'true'
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        if: steps.changed.outputs.docker == 'true'
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Container Registry
-        if: steps.changed.outputs.docker == 'true'
-        uses: docker/login-action@v3
+          persist-credentials: false
+      - run: docker build --pull --tag mail-mcp:ci .
+      - run: python3 scripts/smoke_container.py mail-mcp:ci
+      - run: docker compose --env-file .env.example -f compose.yaml -f compose.traefik.yaml config --quiet
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Docker metadata
-        if: steps.changed.outputs.docker == 'true'
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
-          flavor: |
-            latest=false
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix=sha-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push image
-        if: steps.changed.outputs.docker == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=app-image
-          cache-to: type=gha,mode=max,scope=app-image
+          version: v0.77.0
+          image-ref: mail-mcp:ci
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"

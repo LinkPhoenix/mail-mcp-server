@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import html
 import hashlib
 import hmac
+import html
 import json
 import secrets
 import ssl
@@ -16,11 +16,10 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .audit import AuditEvent, AuditLogger
-from .config import AppConfig, ConfigError, load_config
+from .config import AppConfig, load_config
 from .errors import MCPError
-from .oauth import OAuthClient, OAuthError, OAuthService
+from .oauth import MailCredentials, OAuthClient, OAuthError, OAuthService, TokenClaims
 from .tool_controller import TOOL_SCOPES, MailToolController
-
 
 JSON = "application/json; charset=utf-8"
 AUTHORIZE_CSRF_COOKIE = "oauth_authorize_csrf"
@@ -59,9 +58,13 @@ class MCPHTTPServer(ThreadingHTTPServer):
         self.startup_error = startup_error
         self.oauth_service = oauth_service or OAuthService(config)
         self.tool_controller = tool_controller or MailToolController(config)
-        self.audit_logger = audit_logger or AuditLogger(config.audit_log_dir, debug_unredacted_logs=config.debug_unredacted_logs)
+        self.audit_logger = audit_logger or AuditLogger(
+            config.audit_log_dir, debug_unredacted_logs=config.debug_unredacted_logs
+        )
         self.rate_limiter = OAuthRateLimiter(config)
-        self.authorize_csrf_store = AuthorizeCsrfStore(config.oauth.authorization_code_ttl_seconds, config.oauth.authorize_csrf_max_tokens)
+        self.authorize_csrf_store = AuthorizeCsrfStore(
+            config.oauth.authorization_code_ttl_seconds, config.oauth.authorize_csrf_max_tokens
+        )
 
 
 class MCPRequestHandler(BaseHTTPRequestHandler):
@@ -76,7 +79,10 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/readyz":
             if self.server.startup_error:
-                self._send_json({"ready": False, "error": self.server.startup_error}, status=HTTPStatus.SERVICE_UNAVAILABLE)
+                self._send_json(
+                    {"ready": False, "error": self.server.startup_error},
+                    status=HTTPStatus.SERVICE_UNAVAILABLE,
+                )
             else:
                 self._send_json({"ready": True})
             return
@@ -123,12 +129,19 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             self._send_json(response, status=HTTPStatus.CREATED)
         except RequestBodyError as exc:
             self._audit_system("oauth_register", False, "invalid_request")
-            self._send_json({"error": "invalid_request", "error_description": exc.message}, status=exc.status)
+            self._send_json(
+                {"error": "invalid_request", "error_description": exc.message}, status=exc.status
+            )
         except ValueError:
             self._audit_system("oauth_register", False, "invalid_request")
-            self._send_json({"error": "invalid_request", "error_description": "Malformed JSON request body"}, status=HTTPStatus.BAD_REQUEST)
+            self._send_json(
+                {"error": "invalid_request", "error_description": "Malformed JSON request body"},
+                status=HTTPStatus.BAD_REQUEST,
+            )
         except OAuthError as exc:
-            self._audit_system("oauth_register", False, exc.error, metadata=_register_audit_metadata(payload))
+            self._audit_system(
+                "oauth_register", False, exc.error, metadata=_register_audit_metadata(payload)
+            )
             self._send_oauth_error(exc, status=_oauth_error_status(exc))
 
     def _handle_authorize_get(self, raw_query: str) -> None:
@@ -163,11 +176,15 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
         query = _single_value_query(raw_query)
         try:
             self.server.oauth_service.validate_authorize_request(query)
-            cookie_token = _verify_authorize_cookie_for_query(self.server.config, raw_query, self.headers.get("Cookie", ""))
+            cookie_token = _verify_authorize_cookie_for_query(
+                self.server.config, raw_query, self.headers.get("Cookie", "")
+            )
             form = self._read_form()
             self.server.authorize_csrf_store.consume(raw_query, cookie_token)
             _verify_authorize_form_token(cookie_token, form.get("csrf_token", ""))
-            self.server.rate_limiter.check_authorize(self.client_address[0], query.get("client_id", ""), form.get("imap_username", ""))
+            self.server.rate_limiter.check_authorize(
+                self.client_address[0], query.get("client_id", ""), form.get("imap_username", "")
+            )
             redirect = self.server.oauth_service.authorize_with_credentials(
                 query,
                 imap_username=form.get("imap_username", ""),
@@ -184,7 +201,9 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
         except RequestBodyError as exc:
             self._audit_system("oauth_authorize", False, "invalid_request")
-            self._send_json({"error": "invalid_request", "error_description": exc.message}, status=exc.status)
+            self._send_json(
+                {"error": "invalid_request", "error_description": exc.message}, status=exc.status
+            )
         except OAuthError as exc:
             self._audit_system("oauth_authorize", False, exc.error)
             self._send_oauth_error(exc, status=_oauth_error_status(exc))
@@ -197,7 +216,9 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             self._send_json(response)
         except RequestBodyError as exc:
             self._audit_system("oauth_token", False, "invalid_request")
-            self._send_json({"error": "invalid_request", "error_description": exc.message}, status=exc.status)
+            self._send_json(
+                {"error": "invalid_request", "error_description": exc.message}, status=exc.status
+            )
         except OAuthError as exc:
             self._audit_system("oauth_token", False, exc.error)
             self._send_oauth_error(exc, status=HTTPStatus.BAD_REQUEST)
@@ -214,13 +235,33 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
         request_id = str(payload.get("id", ""))
         method = payload.get("method")
         if method == "initialize":
-            self._send_json({"jsonrpc": "2.0", "id": payload.get("id"), "result": {"protocolVersion": "2024-11-05", "serverInfo": {"name": self.server.config.app_metadata.display_name, "version": "0.1.0"}, "capabilities": {"tools": {}}}})
+            self._send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": payload.get("id"),
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "serverInfo": {
+                            "name": self.server.config.app_metadata.display_name,
+                            "version": "0.1.0",
+                        },
+                        "capabilities": {"tools": {}},
+                    },
+                }
+            )
             return
         if method == "tools/list":
-            self._send_json({"jsonrpc": "2.0", "id": payload.get("id"), "result": {"tools": self.server.tool_controller.list_tools()}})
+            self._send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": payload.get("id"),
+                    "result": {"tools": self.server.tool_controller.list_tools()},
+                }
+            )
             return
         if method == "tools/call":
-            params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+            raw_params = payload.get("params")
+            params = raw_params if isinstance(raw_params, dict) else {}
             name = str(params.get("name", ""))
             required_scopes = TOOL_SCOPES.get(name, ())
             auth = self._require_bearer(required_scopes, request_id)
@@ -230,25 +271,35 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             try:
                 raw_arguments = params.get("arguments")
                 arguments: dict[str, Any] = raw_arguments if isinstance(raw_arguments, dict) else {}
-                result = self.server.tool_controller.call_tool(name, arguments, credentials, request_id=request_id, subject=claims.subject)
+                result = self.server.tool_controller.call_tool(
+                    name, arguments, credentials, request_id=request_id, subject=claims.subject
+                )
                 self._send_json(
                     {
                         "jsonrpc": "2.0",
                         "id": payload.get("id"),
                         "result": {
-                            "content": [{"type": "text", "text": json.dumps(result, separators=(",", ":"))}],
+                            "content": [
+                                {"type": "text", "text": json.dumps(result, separators=(",", ":"))}
+                            ],
                             "structuredContent": result,
                         },
                     }
                 )
             except MCPError as exc:
-                self._send_json(_jsonrpc_error(payload.get("id"), -32000, exc.message, {"code": exc.code}))
+                self._send_json(
+                    _jsonrpc_error(payload.get("id"), -32000, exc.message, {"code": exc.code})
+                )
             return
         self._send_json(_jsonrpc_error(payload.get("id"), -32601, f"Unknown method: {method}"))
 
-    def _require_bearer(self, scopes: tuple[str, ...], request_id: str):
+    def _require_bearer(
+        self, scopes: tuple[str, ...], request_id: str
+    ) -> tuple[TokenClaims, MailCredentials] | None:
         try:
-            return self.server.oauth_service.authenticate_bearer(self.headers.get("Authorization"), required_scopes=scopes)
+            return self.server.oauth_service.authenticate_bearer(
+                self.headers.get("Authorization"), required_scopes=scopes
+            )
         except OAuthError as exc:
             self._audit_system("mcp_auth", False, exc.error, request_id=request_id)
             self.send_response(HTTPStatus.UNAUTHORIZED)
@@ -256,7 +307,11 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             self.send_header("WWW-Authenticate", _bearer_challenge(self.server.config, exc))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
-            self.wfile.write(json.dumps({"error": exc.error, "error_description": exc.description}).encode("utf-8"))
+            self.wfile.write(
+                json.dumps({"error": exc.error, "error_description": exc.description}).encode(
+                    "utf-8"
+                )
+            )
             return None
 
     def _read_json(self, max_bytes: int) -> dict[str, Any]:
@@ -279,11 +334,17 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
         try:
             length = int(raw)
         except ValueError as exc:
-            raise RequestBodyError("Content-Length must be a non-negative integer", HTTPStatus.BAD_REQUEST) from exc
+            raise RequestBodyError(
+                "Content-Length must be a non-negative integer", HTTPStatus.BAD_REQUEST
+            ) from exc
         if length < 0:
-            raise RequestBodyError("Content-Length must be a non-negative integer", HTTPStatus.BAD_REQUEST)
+            raise RequestBodyError(
+                "Content-Length must be a non-negative integer", HTTPStatus.BAD_REQUEST
+            )
         if length > max_bytes:
-            raise RequestBodyError(f"Request body exceeds {max_bytes} bytes", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            raise RequestBodyError(
+                f"Request body exceeds {max_bytes} bytes", HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+            )
         return length
 
     def _send_json(self, payload: dict[str, Any], *, status: HTTPStatus = HTTPStatus.OK) -> None:
@@ -295,7 +356,13 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_html(self, value: str, *, content_security_policy: str = DEFAULT_HTML_CSP, headers: dict[str, str] | None = None) -> None:
+    def _send_html(
+        self,
+        value: str,
+        *,
+        content_security_policy: str = DEFAULT_HTML_CSP,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         body = value.encode("utf-8")
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -322,8 +389,24 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
     def _send_oauth_error(self, exc: OAuthError, *, status: HTTPStatus) -> None:
         self._send_json({"error": exc.error, "error_description": exc.description}, status=status)
 
-    def _audit_system(self, operation: str, success: bool, failure_class: str | None = None, *, request_id: str = "", metadata: dict[str, Any] | None = None) -> None:
-        self.server.audit_logger.log_tool_invocation(AuditEvent(request_id=request_id or "-", operation=operation, success=success, failure_class=failure_class, metadata=metadata))
+    def _audit_system(
+        self,
+        operation: str,
+        success: bool,
+        failure_class: str | None = None,
+        *,
+        request_id: str = "",
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        self.server.audit_logger.log_tool_invocation(
+            AuditEvent(
+                request_id=request_id or "-",
+                operation=operation,
+                success=success,
+                failure_class=failure_class,
+                metadata=metadata,
+            )
+        )
 
 
 class OAuthRateLimiter:
@@ -341,7 +424,11 @@ class OAuthRateLimiter:
 
     def check_authorize(self, client_ip: str, client_id: str, imap_username: str) -> None:
         username = imap_username.strip().lower() or "-"
-        for key in (("authorize-ip", client_ip), ("authorize-client", client_id or "-"), ("authorize-user", username)):
+        for key in (
+            ("authorize-ip", client_ip),
+            ("authorize-client", client_id or "-"),
+            ("authorize-user", username),
+        ):
             self._check(key, self._authorize_attempts, self._authorize_window)
 
     def _check(self, key: tuple[str, str], limit: int, window_seconds: int) -> None:
@@ -375,7 +462,9 @@ class AuthorizeCsrfStore:
         with self._lock:
             self._sweep_expired(time.monotonic())
             if token not in self._tokens and len(self._tokens) >= self._max_tokens:
-                raise OAuthError("slow_down", "Too many OAuth authorization requests; try again later")
+                raise OAuthError(
+                    "slow_down", "Too many OAuth authorization requests; try again later"
+                )
             self._tokens[token] = (query_hash, time.monotonic() + self._ttl_seconds)
 
     def consume(self, raw_query: str, token: str) -> None:
@@ -385,10 +474,14 @@ class AuthorizeCsrfStore:
             self._sweep_expired(now)
             stored = self._tokens.pop(token, None)
         if stored is None:
-            raise OAuthError("invalid_request", "OAuth authorization CSRF token has expired or already been used")
+            raise OAuthError(
+                "invalid_request", "OAuth authorization CSRF token has expired or already been used"
+            )
         stored_query_hash, expires_at = stored
         if now > expires_at or not hmac.compare_digest(stored_query_hash, query_hash):
-            raise OAuthError("invalid_request", "OAuth authorization CSRF token has expired or already been used")
+            raise OAuthError(
+                "invalid_request", "OAuth authorization CSRF token has expired or already been used"
+            )
 
     def _sweep_expired(self, now: float) -> None:
         expired = [token for token, (_, expires_at) in self._tokens.items() if now > expires_at]
@@ -405,7 +498,11 @@ def _register_audit_metadata(payload: dict[str, Any]) -> dict[str, Any]:
     raw_redirects = payload.get("redirect_uris")
     if not isinstance(raw_redirects, list):
         return {"redirect_uri_count": 0}
-    redirects = [str(uri)[:MAX_AUDIT_REDIRECT_URI_CHARS] for uri in raw_redirects[:MAX_AUDIT_REDIRECT_URIS] if isinstance(uri, str)]
+    redirects = [
+        str(uri)[:MAX_AUDIT_REDIRECT_URI_CHARS]
+        for uri in raw_redirects[:MAX_AUDIT_REDIRECT_URIS]
+        if isinstance(uri, str)
+    ]
     metadata: dict[str, Any] = {
         "redirect_uri_count": len(raw_redirects),
         "redirect_uris": redirects,
@@ -734,11 +831,15 @@ def _authorize_form_csp(redirect_uri: str) -> str:
 def _sign_authorize_cookie(config: AppConfig, csrf_token: str, raw_query: str) -> str:
     query_hash = hashlib.sha256(raw_query.encode("utf-8")).hexdigest()
     signing_input = f"{csrf_token}.{query_hash}"
-    signature = hmac.new(config.oauth.cookie_secret.encode("utf-8"), signing_input.encode("utf-8"), hashlib.sha256).hexdigest()
+    signature = hmac.new(
+        config.oauth.cookie_secret.encode("utf-8"), signing_input.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
     return f"{csrf_token}.{signature}"
 
 
-def _verify_authorize_cookie_for_query(config: AppConfig, raw_query: str, cookie_header: str) -> str:
+def _verify_authorize_cookie_for_query(
+    config: AppConfig, raw_query: str, cookie_header: str
+) -> str:
     cookie_value = _extract_cookie(cookie_header, AUTHORIZE_CSRF_COOKIE)
     if not cookie_value:
         raise OAuthError("invalid_request", "Missing OAuth authorization CSRF cookie")
@@ -775,7 +876,9 @@ def _clear_authorize_cookie(config: AppConfig) -> str:
     return f"{AUTHORIZE_CSRF_COOKIE}=; Path=/oauth/authorize; Max-Age=0; HttpOnly; SameSite=Lax{secure}"
 
 
-def _jsonrpc_error(request_id: object, code: int, message: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+def _jsonrpc_error(
+    request_id: object, code: int, message: str, data: dict[str, Any] | None = None
+) -> dict[str, Any]:
     error: dict[str, Any] = {"code": code, "message": message}
     if data is not None:
         error["data"] = data
@@ -807,6 +910,7 @@ def build_server(config: AppConfig | None = None) -> MCPHTTPServer:
         if cfg.server.tls_cert_file is None or cfg.server.tls_key_file is None:
             raise StartupError("MCP_INTERNAL_HTTPS requires MCP_TLS_CERT_FILE and MCP_TLS_KEY_FILE")
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(certfile=cfg.server.tls_cert_file, keyfile=cfg.server.tls_key_file)
         server.socket = context.wrap_socket(server.socket, server_side=True)
     return server
@@ -850,13 +954,9 @@ def _ensure_readable_file(path_value: str | None, label: str) -> None:
 
 
 def main() -> None:
-    try:
-        server = build_server()
-    except (ConfigError, StartupError) as exc:
-        print(f"Startup failed: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
-    print(f"Serving {server.config.app_metadata.display_name} on {server.config.server.host}:{server.config.server.port}", flush=True)
-    server.serve_forever()
+    from .app import main as run_mcp
+
+    run_mcp()
 
 
 if __name__ == "__main__":

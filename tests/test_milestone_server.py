@@ -4,6 +4,7 @@ import base64
 import hashlib
 import http.client
 import json
+import secrets
 import re
 import threading
 from pathlib import Path
@@ -60,7 +61,7 @@ def server_env(monkeypatch, tmp_path):
         "MCP_ALLOW_INSECURE_PUBLIC_URL": "true",
         "OAUTH_ISSUER": "http://127.0.0.1:8000",
         "OAUTH_AUDIENCE": "http://127.0.0.1:8000",
-        "OAUTH_SIGNING_KEY": "test-signing-key-0123456789abcdef",
+        "OAUTH_SIGNING_KEY": secrets.token_urlsafe(32),
         "OAUTH_COOKIE_SECRET": "test-cookie-secret-0123456789abcdef",
         "OAUTH_ENCRYPTION_KEY": CredentialVault.generate_key(),
         "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": r"https://chatgpt\.com/connector/oauth/cb",
@@ -78,9 +79,13 @@ def http_server(server_env):
     thread.start()
     host, port = server.server_address
     base_url = f"http://{host}:{port}"
-    yield base_url, server
-    server.shutdown()
-    thread.join(timeout=5)
+    try:
+        yield base_url, server
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+        oauth.store.close()
 
 
 def _request(method: str, url: str, payload: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], str]:
@@ -282,6 +287,8 @@ def test_mcp_initialize_uses_configured_app_display_name(server_env, monkeypatch
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_sets_csrf_cookie_and_hidden_field(http_server):
@@ -337,6 +344,8 @@ def test_authorize_get_derives_form_action_csp_from_registered_redirect_origin(s
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_rejects_unregistered_redirect_before_authorize_page_csp(server_env, monkeypatch):
@@ -362,6 +371,8 @@ def test_authorize_get_rejects_unregistered_redirect_before_authorize_page_csp(s
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_returns_slow_down_when_csrf_store_is_full(server_env, monkeypatch):
@@ -386,6 +397,8 @@ def test_authorize_get_returns_slow_down_when_csrf_store_is_full(server_env, mon
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_form_identifies_app_and_groups_credentials(http_server):
@@ -403,8 +416,10 @@ def test_authorize_form_identifies_app_and_groups_credentials(http_server):
     assert 'target="_blank" rel="noopener noreferrer"' in html
     assert "&lt;ChatGPT Connector&gt;" in html
     assert client_id in html
-    assert "https://chatgpt.com" in html
-    assert "https://chatgpt.com/connector/oauth/cb" in html
+    rendered_callback = re.search(r"<strong>Redirect URI</strong><span>([^<]+)</span>", html)
+    assert rendered_callback
+    callback = urlparse(rendered_callback[1])
+    assert (callback.scheme, callback.netloc, callback.path) == ("https", "chatgpt.com", "/connector/oauth/cb")
     assert "http://127.0.0.1:8000" in html
     assert "mail:read, mail:send, mail:write" in html
     assert 'class="info-box" role="note"' in html
@@ -447,6 +462,8 @@ def test_authorize_form_uses_configured_app_metadata(server_env, monkeypatch):
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_sets_secure_cookie_for_https_public_url(server_env, monkeypatch):
@@ -470,6 +487,8 @@ def test_authorize_get_sets_secure_cookie_for_https_public_url(server_env, monke
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_form_suggests_sender_email_from_smtp_domain(server_env, monkeypatch):
@@ -498,6 +517,8 @@ def test_authorize_form_suggests_sender_email_from_smtp_domain(server_env, monke
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_post_requires_matching_csrf_cookie(http_server):
@@ -619,6 +640,8 @@ def test_authorize_post_rate_limit_blocks_before_credential_auth(server_env, mon
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_register_rate_limit_blocks_storage_before_second_client(server_env, monkeypatch):
@@ -642,6 +665,8 @@ def test_register_rate_limit_blocks_storage_before_second_client(server_env, mon
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_register_audit_logs_redirect_uris_for_allowlist_tuning(http_server):
@@ -705,6 +730,8 @@ def test_authorize_post_rejects_pre_body_csrf_before_credential_auth(server_env)
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_post_rejects_oversized_form_body_before_credential_auth(server_env):
@@ -742,6 +769,8 @@ def test_authorize_post_rejects_oversized_form_body_before_credential_auth(serve
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_post_rejects_invalid_content_length(http_server):
@@ -764,8 +793,13 @@ def test_authorize_post_rejects_invalid_content_length(http_server):
 
 def test_json_body_limits_for_register_and_mcp(http_server):
     base_url, _ = http_server
-    oversized = "{" + f'"x":"{"a" * MAX_JSON_BODY_BYTES}"' + "}"
-    status, _, raw = _raw("POST", f"{base_url}/oauth/register", oversized, headers={"Content-Type": "application/json", "Content-Length": str(len(oversized))})
+    # The legacy server rejects the announced length before reading any body.
+    status, _, raw = _raw(
+        "POST",
+        f"{base_url}/oauth/register",
+        "",
+        headers={"Content-Type": "application/json", "Content-Length": str(MAX_JSON_BODY_BYTES + 1)},
+    )
     assert status == 413
     assert f"Request body exceeds {MAX_JSON_BODY_BYTES} bytes" in raw
 
@@ -837,6 +871,8 @@ def test_readyz_reports_injected_startup_error(server_env):
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_startup_fails_with_stable_message_when_audit_path_is_file(server_env, monkeypatch, tmp_path):
@@ -877,3 +913,4 @@ def test_internal_https_wraps_socket(server_env, monkeypatch, tmp_path):
         assert seen["wrapped"] is True
     finally:
         server.server_close()
+        server.oauth_service.store.close()

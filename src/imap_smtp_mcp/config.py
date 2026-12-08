@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-import re
 from urllib.parse import urlparse
 
 from .attachments import (
@@ -53,11 +53,12 @@ class OAuthConfig:
     allowed_redirect_uri_patterns: tuple[str, ...] = ()
     username_claim: str = "sub"
     store_path: str = "/var/lib/imap-smtp-mcp/oauth.sqlite3"
+    strict: bool = False
 
 
 @dataclass(frozen=True)
 class ServerConfig:
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8000
     internal_https: bool = False
     allow_self_signed_internal_https: bool = False
@@ -68,7 +69,9 @@ class ServerConfig:
 @dataclass(frozen=True)
 class AppMetadata:
     display_name: str = "Personal Email Connector"
-    description: str = "Find, read, organize, and send email from your configured IMAP/SMTP mailbox."
+    description: str = (
+        "Find, read, organize, and send email from your configured IMAP/SMTP mailbox."
+    )
     website_url: str = "https://github.com/mrworf/imap-smtp-mcp"
     privacy_policy_url: str | None = None
     terms_of_service_url: str | None = None
@@ -198,7 +201,9 @@ def _parse_optional_domain(name: str) -> str | None:
     if raw is None or not raw.strip():
         return None
     domain = raw.strip().lower()
-    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", domain):
+    if not re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", domain
+    ):
         raise ConfigError(f"{name} must be a bare domain like example.com")
     return domain
 
@@ -265,9 +270,13 @@ def _load_oauth_config(app_data_dir: str) -> OAuthConfig:
     if refresh_ttl <= 0:
         raise ConfigError("OAUTH_REFRESH_TOKEN_TTL_SECONDS must be > 0")
     if authorize_limit <= 0 or authorize_window <= 0:
-        raise ConfigError("OAUTH_AUTHORIZE_RATE_LIMIT_ATTEMPTS and OAUTH_AUTHORIZE_RATE_LIMIT_WINDOW_SECONDS must be > 0")
+        raise ConfigError(
+            "OAUTH_AUTHORIZE_RATE_LIMIT_ATTEMPTS and OAUTH_AUTHORIZE_RATE_LIMIT_WINDOW_SECONDS must be > 0"
+        )
     if register_limit <= 0 or register_window <= 0:
-        raise ConfigError("OAUTH_REGISTER_RATE_LIMIT_ATTEMPTS and OAUTH_REGISTER_RATE_LIMIT_WINDOW_SECONDS must be > 0")
+        raise ConfigError(
+            "OAUTH_REGISTER_RATE_LIMIT_ATTEMPTS and OAUTH_REGISTER_RATE_LIMIT_WINDOW_SECONDS must be > 0"
+        )
     if rate_limit_max_buckets <= 0:
         raise ConfigError("OAUTH_RATE_LIMIT_MAX_BUCKETS must be > 0")
     if authorize_csrf_max_tokens <= 0:
@@ -290,14 +299,18 @@ def _load_oauth_config(app_data_dir: str) -> OAuthConfig:
         register_rate_limit_window_seconds=register_window,
         rate_limit_max_buckets=rate_limit_max_buckets,
         authorize_csrf_max_tokens=authorize_csrf_max_tokens,
-        required_scopes=_parse_scopes("OAUTH_REQUIRED_SCOPES", ("mail:read", "mail:send", "mail:write")),
+        required_scopes=_parse_scopes(
+            "OAUTH_REQUIRED_SCOPES", ("mail:read", "mail:send", "mail:write")
+        ),
         allowed_redirect_uri_patterns=_parse_patterns("OAUTH_ALLOWED_REDIRECT_URI_PATTERNS"),
         username_claim=os.getenv("OAUTH_USERNAME_CLAIM", "sub"),
         store_path=store_path,
     )
 
 
-def _validate_oauth_secrets(signing_key: str, cookie_secret: str, encryption_key: str, dev_insecure_secrets: bool) -> None:
+def _validate_oauth_secrets(
+    signing_key: str, cookie_secret: str, encryption_key: str, dev_insecure_secrets: bool
+) -> None:
     if dev_insecure_secrets:
         return
     if signing_key == "dev-signing-key" or len(signing_key) < 32:
@@ -320,7 +333,7 @@ def _load_server_config() -> ServerConfig:
     if internal_https and (not tls_cert_file or not tls_key_file):
         raise ConfigError("MCP_INTERNAL_HTTPS requires MCP_TLS_CERT_FILE and MCP_TLS_KEY_FILE")
     return ServerConfig(
-        host=os.getenv("MCP_HOST", "0.0.0.0"),
+        host=os.getenv("MCP_HOST", "127.0.0.1"),
         port=port,
         internal_https=internal_https,
         allow_self_signed_internal_https=allow_self_signed,
@@ -333,7 +346,8 @@ def _load_app_metadata() -> AppMetadata:
     return AppMetadata(
         display_name=_parse_nonempty_text("MCP_APP_DISPLAY_NAME", AppMetadata.display_name),
         description=_parse_nonempty_text("MCP_APP_DESCRIPTION", AppMetadata.description),
-        website_url=_parse_https_metadata_url("MCP_APP_WEBSITE_URL", AppMetadata.website_url) or AppMetadata.website_url,
+        website_url=_parse_https_metadata_url("MCP_APP_WEBSITE_URL", AppMetadata.website_url)
+        or AppMetadata.website_url,
         privacy_policy_url=_parse_https_metadata_url("MCP_APP_PRIVACY_POLICY_URL"),
         terms_of_service_url=_parse_https_metadata_url("MCP_APP_TERMS_OF_SERVICE_URL"),
     )
@@ -349,8 +363,12 @@ def _load_attachment_policy() -> tuple[AttachmentPolicy, int]:
     policy = AttachmentPolicy(
         max_count=max_count,
         max_bytes=max_bytes,
-        blocked_mime_types=_parse_blocked_mime_types("MCP_ATTACHMENT_BLOCKED_MIME_TYPES", DEFAULT_BLOCKED_MIME_TYPES),
-        blocked_extensions=_parse_blocked_extensions("MCP_ATTACHMENT_BLOCKED_EXTENSIONS", DEFAULT_BLOCKED_EXTENSIONS),
+        blocked_mime_types=_parse_blocked_mime_types(
+            "MCP_ATTACHMENT_BLOCKED_MIME_TYPES", DEFAULT_BLOCKED_MIME_TYPES
+        ),
+        blocked_extensions=_parse_blocked_extensions(
+            "MCP_ATTACHMENT_BLOCKED_EXTENSIONS", DEFAULT_BLOCKED_EXTENSIONS
+        ),
     )
     try:
         max_json_body_bytes = compute_json_body_limit(policy)

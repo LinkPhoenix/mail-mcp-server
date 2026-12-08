@@ -9,7 +9,6 @@ from pathlib import PurePath
 
 from .errors import InvalidInputError
 
-
 DEFAULT_BLOCKED_MIME_TYPES = (
     "application/javascript",
     "application/ecmascript",
@@ -78,14 +77,18 @@ def policy_block_reason(filename: str, content_type: str, policy: AttachmentPoli
     return None
 
 
-def validate_attachment_allowed(filename: str, content_type: str, size_bytes: int, policy: AttachmentPolicy) -> None:
+def validate_attachment_allowed(
+    filename: str, content_type: str, size_bytes: int, policy: AttachmentPolicy
+) -> None:
     safe_filename = validate_attachment_filename(filename)
     normalized_type = normalize_content_type(content_type)
     reason = policy_block_reason(safe_filename, normalized_type, policy)
     if reason == "blocked_mime_type":
         raise InvalidInputError(f"attachment blocked by MIME type: {normalized_type}")
     if reason == "blocked_extension":
-        raise InvalidInputError(f"attachment blocked by extension: {normalize_extension(safe_filename)}")
+        raise InvalidInputError(
+            f"attachment blocked by extension: {normalize_extension(safe_filename)}"
+        )
     if size_bytes > policy.max_bytes:
         raise InvalidInputError(f"attachment exceeds maximum size of {policy.max_bytes} bytes")
 
@@ -110,7 +113,11 @@ def infer_content_type(filename: str, fallback: str = "application/octet-stream"
 
 def compute_json_body_limit(policy: AttachmentPolicy) -> int:
     encoded_per_attachment = ((policy.max_bytes + 2) // 3) * 4
-    total = JSON_BODY_BASE_BYTES + policy.max_count * (encoded_per_attachment + JSON_ATTACHMENT_OVERHEAD_BYTES)
+    total = JSON_BODY_BASE_BYTES + policy.max_count * (
+        encoded_per_attachment + JSON_ATTACHMENT_OVERHEAD_BYTES
+    )
     if total > MAX_COMPUTED_JSON_BODY_BYTES:
-        raise ValueError(f"computed MCP JSON body limit exceeds {MAX_COMPUTED_JSON_BODY_BYTES} bytes")
+        raise ValueError(
+            f"computed MCP JSON body limit exceeds {MAX_COMPUTED_JSON_BODY_BYTES} bytes"
+        )
     return total

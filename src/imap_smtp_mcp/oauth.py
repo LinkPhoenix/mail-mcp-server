@@ -9,16 +9,15 @@ import secrets
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlparse, urlencode
+from urllib.parse import urlencode, urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
 
 from .config import AppConfig
 from .imap_adapter import ImapAdapter, ImapAdapterError
-
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_CLIENT_NAME_LENGTH = 128
@@ -130,21 +129,32 @@ class TokenSigner:
         signature = hmac.new(self._key, signing_input.encode("ascii"), hashlib.sha256).digest()
         return f"{signing_input}.{_b64url_encode(signature)}"
 
-    def verify(self, token: str, *, issuer: str, audience: str, required_scopes: tuple[str, ...]) -> TokenClaims:
+    def verify(
+        self, token: str, *, issuer: str, audience: str, required_scopes: tuple[str, ...]
+    ) -> TokenClaims:
         try:
             header_b64, payload_b64, signature_b64 = token.split(".")
         except ValueError as exc:
             raise OAuthError("invalid_token", "Malformed bearer token") from exc
 
         signing_input = f"{header_b64}.{payload_b64}"
-        expected = hmac.new(self._key, signing_input.encode("ascii"), hashlib.sha256).digest()
         try:
+            if not all(
+                re.fullmatch(r"[A-Za-z0-9_-]+", value)
+                for value in (header_b64, payload_b64, signature_b64)
+            ):
+                raise ValueError("Invalid token encoding")
+            expected = hmac.new(self._key, signing_input.encode("ascii"), hashlib.sha256).digest()
             actual = _b64url_decode(signature_b64)
+            if not hmac.compare_digest(expected, actual):
+                raise ValueError("Invalid signature")
+            if json.loads(_b64url_decode(header_b64)) != {"alg": "HS256", "typ": "JWT"}:
+                raise ValueError("Invalid header")
             payload = json.loads(_b64url_decode(payload_b64))
-        except (ValueError, json.JSONDecodeError) as exc:
-            raise OAuthError("invalid_token", "Malformed bearer token") from exc
-        if not hmac.compare_digest(expected, actual):
-            raise OAuthError("invalid_token", "Invalid bearer token signature")
+            if not isinstance(payload, dict) or type(payload.get("exp")) is not int:
+                raise ValueError("Invalid claims")
+        except (ValueError, RecursionError) as exc:
+            raise OAuthError("invalid_token", "Invalid bearer token") from exc
         if payload.get("iss") != issuer:
             raise OAuthError("invalid_token", "Invalid bearer token issuer")
         if payload.get("aud") != audience:
@@ -172,43 +182,72 @@ class TokenSigner:
 
 class CredentialVault:
     def __init__(self, encryption_key: str | None = None) -> None:
-        if encryption_key:
-            key = encryption_key.encode("ascii")
-        else:
-            key = Fernet.generate_key()
+        key = encryption_key.encode("ascii") if encryption_key else Fernet.generate_key()
         self._fernet = Fernet(key)
 
     @staticmethod
     def generate_key() -> str:
         return Fernet.generate_key().decode("ascii")
 
-    def encrypt(self, credentials: MailCredentials) -> str:
-        payload = json.dumps(credentials.__dict__, separators=(",", ":")).encode("utf-8")
+    def encrypt(self, credentials: MailCredentials, *, binding: str | None = None) -> str:
+        value = dict(credentials.__dict__)
+        if binding:
+            value["binding"] = binding
+        payload = json.dumps(value, separators=(",", ":")).encode("utf-8")
         return self._fernet.encrypt(payload).decode("ascii")
 
-    def decrypt(self, value: str) -> MailCredentials:
+    def decrypt(self, value: str, *, binding: str | None = None) -> MailCredentials:
         try:
             payload = json.loads(self._fernet.decrypt(value.encode("ascii")))
-        except (InvalidToken, ValueError, json.JSONDecodeError) as exc:
-            raise OAuthError("invalid_session", "Credential session could not be decrypted") from exc
+            if not isinstance(payload, dict) or (
+                binding is not None and payload.get("binding") != binding
+            ):
+                raise ValueError("Credential scope mismatch")
+        except (InvalidToken, ValueError, RecursionError) as exc:
+            raise OAuthError(
+                "invalid_session", "Credential session could not be decrypted"
+            ) from exc
         return MailCredentials(
             imap_username=str(payload["imap_username"]),
             imap_password=str(payload["imap_password"]),
             smtp_username=str(payload["smtp_username"]),
             smtp_password=str(payload["smtp_password"]),
-            sender_display_name=str(payload["sender_display_name"]) if payload.get("sender_display_name") is not None else None,
-            sender_email=str(payload["sender_email"]) if payload.get("sender_email") is not None else None,
+            sender_display_name=str(payload["sender_display_name"])
+            if payload.get("sender_display_name") is not None
+            else None,
+            sender_email=str(payload["sender_email"])
+            if payload.get("sender_email") is not None
+            else None,
         )
 
 
 class OAuthStore:
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, strict: bool = False) -> None:
         self.path = path
         self._lock = threading.RLock()
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._migrate()
+        try:
+            if strict:
+                self._validate_state_version()
+            self._migrate()
+        except BaseException:
+            self._conn.close()
+            raise
+
+    def _validate_state_version(self) -> None:
+        version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if version == 2:
+            return
+        populated = self._conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+        ).fetchone()
+        if version != 0 or populated:
+            raise OAuthError(
+                "invalid_session", "Use a fresh state database for this server version"
+            )
+        self._conn.execute("PRAGMA user_version = 2")
 
     def _migrate(self) -> None:
         with self._lock:
@@ -249,6 +288,10 @@ class OAuthStore:
                     expires_at INTEGER NOT NULL,
                     revoked INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE INDEX IF NOT EXISTS authorization_codes_expiry ON authorization_codes(expires_at);
+                CREATE INDEX IF NOT EXISTS authorization_codes_session ON authorization_codes(session_id);
+                CREATE INDEX IF NOT EXISTS refresh_tokens_expiry ON refresh_tokens(expires_at);
+                CREATE INDEX IF NOT EXISTS refresh_tokens_session ON refresh_tokens(session_id);
                 """
             )
             self._conn.commit()
@@ -265,12 +308,31 @@ class OAuthStore:
             )
             self._conn.commit()
 
+    def register_limited(self, client: OAuthClient, limit: int) -> OAuthClient:
+        serialized = json.dumps(client.redirect_uris)
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            count = self._conn.execute("SELECT COUNT(*) FROM oauth_clients").fetchone()[0]
+            if count >= limit:
+                raise OAuthError("temporarily_unavailable", "Client registration quota reached")
+            self._conn.execute(
+                "INSERT INTO oauth_clients VALUES (?, ?, ?)",
+                (client.client_id, serialized, client.client_name),
+            )
+        return client
+
     def get_client(self, client_id: str) -> OAuthClient | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM oauth_clients WHERE client_id = ?", (client_id,)).fetchone()
+            row = self._conn.execute(
+                "SELECT * FROM oauth_clients WHERE client_id = ?", (client_id,)
+            ).fetchone()
         if row is None:
             return None
-        return OAuthClient(client_id=row["client_id"], redirect_uris=tuple(json.loads(row["redirect_uris"])), client_name=row["client_name"])
+        return OAuthClient(
+            client_id=row["client_id"],
+            redirect_uris=tuple(json.loads(row["redirect_uris"])),
+            client_name=row["client_name"],
+        )
 
     def save_code(self, code: AuthorizationCode) -> None:
         with self._lock:
@@ -298,7 +360,9 @@ class OAuthStore:
 
     def get_code(self, code: str) -> AuthorizationCode | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM authorization_codes WHERE code = ?", (code,)).fetchone()
+            row = self._conn.execute(
+                "SELECT * FROM authorization_codes WHERE code = ?", (code,)
+            ).fetchone()
         if row is None:
             return None
         return AuthorizationCode(
@@ -317,7 +381,9 @@ class OAuthStore:
 
     def mark_code_used(self, code: str) -> bool:
         with self._lock:
-            cursor = self._conn.execute("UPDATE authorization_codes SET used = 1 WHERE code = ? AND used = 0", (code,))
+            cursor = self._conn.execute(
+                "UPDATE authorization_codes SET used = 1 WHERE code = ? AND used = 0", (code,)
+            )
             self._conn.commit()
             return cursor.rowcount == 1
 
@@ -329,13 +395,22 @@ class OAuthStore:
                 (session_id, subject, scopes, created_at, encrypted_credentials, revoked)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (session.session_id, session.subject, " ".join(session.scopes), session.created_at, session.encrypted_credentials, int(session.revoked)),
+                (
+                    session.session_id,
+                    session.subject,
+                    " ".join(session.scopes),
+                    session.created_at,
+                    session.encrypted_credentials,
+                    int(session.revoked),
+                ),
             )
             self._conn.commit()
 
     def get_session(self, session_id: str) -> CredentialSession | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM credential_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            row = self._conn.execute(
+                "SELECT * FROM credential_sessions WHERE session_id = ?", (session_id,)
+            ).fetchone()
         if row is None:
             return None
         return CredentialSession(
@@ -349,7 +424,9 @@ class OAuthStore:
 
     def revoke_session(self, session_id: str) -> None:
         with self._lock:
-            self._conn.execute("UPDATE credential_sessions SET revoked = 1 WHERE session_id = ?", (session_id,))
+            self._conn.execute(
+                "UPDATE credential_sessions SET revoked = 1 WHERE session_id = ?", (session_id,)
+            )
             self._conn.commit()
 
     def save_refresh_token(self, token: RefreshTokenRecord) -> None:
@@ -360,13 +437,23 @@ class OAuthStore:
                 (token_hash, client_id, session_id, subject, scopes, expires_at, revoked)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (token.token_hash, token.client_id, token.session_id, token.subject, " ".join(token.scopes), token.expires_at, int(token.revoked)),
+                (
+                    token.token_hash,
+                    token.client_id,
+                    token.session_id,
+                    token.subject,
+                    " ".join(token.scopes),
+                    token.expires_at,
+                    int(token.revoked),
+                ),
             )
             self._conn.commit()
 
     def get_refresh_token(self, token_hash: str) -> RefreshTokenRecord | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM refresh_tokens WHERE token_hash = ?", (token_hash,)).fetchone()
+            row = self._conn.execute(
+                "SELECT * FROM refresh_tokens WHERE token_hash = ?", (token_hash,)
+            ).fetchone()
         if row is None:
             return None
         return RefreshTokenRecord(
@@ -381,14 +468,49 @@ class OAuthStore:
 
     def revoke_refresh_token(self, token_hash: str) -> None:
         with self._lock:
-            self._conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?", (token_hash,))
+            self._conn.execute(
+                "UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?", (token_hash,)
+            )
             self._conn.commit()
+
+    def rotate_refresh_token(
+        self, current: RefreshTokenRecord, replacement: RefreshTokenRecord
+    ) -> bool:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            cursor = self._conn.execute(
+                """UPDATE refresh_tokens SET revoked = 1
+                   WHERE token_hash = ? AND revoked = 0 AND expires_at > ?
+                   AND EXISTS (SELECT 1 FROM credential_sessions WHERE session_id = ? AND revoked = 0)""",
+                (current.token_hash, int(time.time()), current.session_id),
+            )
+            if cursor.rowcount != 1:
+                return False
+            self._conn.execute(
+                "INSERT INTO refresh_tokens VALUES (?, ?, ?, ?, ?, ?, 0)",
+                (
+                    replacement.token_hash,
+                    replacement.client_id,
+                    replacement.session_id,
+                    replacement.subject,
+                    " ".join(replacement.scopes),
+                    replacement.expires_at,
+                ),
+            )
+            return True
 
     def cleanup_expired(self, now: int | None = None) -> None:
         cutoff = int(time.time()) if now is None else now
         with self._lock:
             self._conn.execute("DELETE FROM authorization_codes WHERE expires_at <= ?", (cutoff,))
             self._conn.execute("DELETE FROM refresh_tokens WHERE expires_at <= ?", (cutoff,))
+            self._conn.execute(
+                """DELETE FROM credential_sessions WHERE revoked = 1 OR (
+                    created_at < ? AND session_id NOT IN (SELECT session_id FROM refresh_tokens)
+                                   AND session_id NOT IN (SELECT session_id FROM authorization_codes)
+                )""",
+                (cutoff - 3600,),
+            )
             self._conn.commit()
 
 
@@ -404,12 +526,14 @@ class OAuthService:
         vault: CredentialVault | None = None,
         signer: TokenSigner | None = None,
         imap_verifier: ImapVerifier | None = None,
+        client_quota: int | None = None,
     ) -> None:
         self.config = config
-        self.store = store or OAuthStore(config.oauth.store_path)
+        self.store = store or OAuthStore(config.oauth.store_path, strict=config.oauth.strict)
         self.vault = vault or CredentialVault(config.oauth.encryption_key or None)
         self.signer = signer or TokenSigner(config.oauth.signing_key)
         self._imap_verifier = imap_verifier or self._verify_imap_login
+        self._client_quota = client_quota
 
     def protected_resource_metadata(self) -> dict[str, object]:
         metadata: dict[str, object] = {
@@ -433,7 +557,9 @@ class OAuthService:
             "token_endpoint": f"{base}/oauth/token",
             "registration_endpoint": f"{base}/oauth/register",
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code"],
+            "grant_types_supported": ["authorization_code", "refresh_token"]
+            if self.config.oauth.strict
+            else ["authorization_code"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "scopes_supported": list(self.config.oauth.required_scopes),
@@ -450,12 +576,21 @@ class OAuthService:
         if not isinstance(redirect_uris, list) or not redirect_uris:
             raise OAuthError("invalid_client_metadata", "redirect_uris must be a non-empty list")
         if len(redirect_uris) > MAX_REDIRECT_URIS:
-            raise OAuthError("invalid_client_metadata", f"redirect_uris must include at most {MAX_REDIRECT_URIS} URLs")
+            raise OAuthError(
+                "invalid_client_metadata",
+                f"redirect_uris must include at most {MAX_REDIRECT_URIS} URLs",
+            )
         normalized: list[str] = []
         for uri in redirect_uris:
             if not isinstance(uri, str):
-                raise OAuthError("invalid_redirect_uri", "redirect_uris must be absolute https URLs")
-            _validate_redirect_uri(uri, self.config.oauth.allowed_redirect_uri_patterns)
+                raise OAuthError(
+                    "invalid_redirect_uri", "redirect_uris must be absolute https URLs"
+                )
+            _validate_redirect_uri(
+                uri,
+                self.config.oauth.allowed_redirect_uri_patterns,
+                allow_loopback=self.config.oauth.strict,
+            )
             normalized.append(uri)
         raw_client_name = payload.get("client_name") or "ChatGPT"
         if not isinstance(raw_client_name, str):
@@ -464,20 +599,32 @@ class OAuthService:
         if not client_name:
             raise OAuthError("invalid_client_metadata", "client_name must not be empty")
         if len(client_name) > MAX_CLIENT_NAME_LENGTH:
-            raise OAuthError("invalid_client_metadata", f"client_name must be at most {MAX_CLIENT_NAME_LENGTH} characters")
+            raise OAuthError(
+                "invalid_client_metadata",
+                f"client_name must be at most {MAX_CLIENT_NAME_LENGTH} characters",
+            )
         client_id = f"client-{secrets.token_urlsafe(24)}"
         client = OAuthClient(
             client_id=client_id,
             redirect_uris=tuple(normalized),
             client_name=client_name,
         )
-        self.store.save_client(client)
+        if self.config.oauth.strict and payload.get("token_endpoint_auth_method", "none") != "none":
+            raise OAuthError(
+                "invalid_client_metadata", "Only public client authentication is supported"
+            )
+        if self._client_quota is None:
+            self.store.save_client(client)
+        else:
+            client = self.store.register_limited(client, self._client_quota)
         return {
             "client_id": client.client_id,
             "client_name": client.client_name,
             "redirect_uris": list(client.redirect_uris),
             "token_endpoint_auth_method": "none",
-            "grant_types": ["authorization_code"],
+            "grant_types": ["authorization_code", "refresh_token"]
+            if self.config.oauth.strict
+            else ["authorization_code"],
             "response_types": ["code"],
         }
 
@@ -493,6 +640,13 @@ class OAuthService:
             raise OAuthError("invalid_redirect_uri", "redirect_uri is not registered")
         if query.get("code_challenge_method") != "S256":
             raise OAuthError("invalid_request", "code_challenge_method must be S256")
+        if self.config.oauth.strict:
+            _validate_redirect_uri(
+                redirect_uri, self.config.oauth.allowed_redirect_uri_patterns, allow_loopback=True
+            )
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}", query.get("code_challenge", "")):
+                raise OAuthError("invalid_request", "S256 requires a 43-character challenge")
+            query.setdefault("scope", "mail.read mail.search")
         if not query.get("code_challenge"):
             raise OAuthError("invalid_request", "code_challenge is required")
         if query.get("resource") != self.config.oauth.audience:
@@ -526,6 +680,7 @@ class OAuthService:
         if not normalized_sender_email or not EMAIL_PATTERN.match(normalized_sender_email):
             raise OAuthError("access_denied", "A valid outbound sender email is required")
         self._imap_verifier(imap_username, imap_password)
+        subject = secrets.token_urlsafe(24) if self.config.oauth.strict else imap_username
         scopes = tuple(query["scope"].split())
         session_id = f"sess-{secrets.token_urlsafe(24)}"
         encrypted = self.vault.encrypt(
@@ -536,43 +691,64 @@ class OAuthService:
                 smtp_password=smtp_password,
                 sender_display_name=normalized_display_name,
                 sender_email=normalized_sender_email,
+            ),
+            binding=session_id if self.config.oauth.strict else None,
+        )
+        self.store.save_session(
+            CredentialSession(
+                session_id=session_id,
+                subject=subject,
+                scopes=scopes,
+                created_at=int(time.time()),
+                encrypted_credentials=encrypted,
             )
         )
-        self.store.save_session(CredentialSession(
-            session_id=session_id,
-            subject=imap_username,
-            scopes=scopes,
-            created_at=int(time.time()),
-            encrypted_credentials=encrypted,
-        ))
         code = f"code-{secrets.token_urlsafe(24)}"
-        self.store.save_code(AuthorizationCode(
-            code=code,
-            client_id=query["client_id"],
-            redirect_uri=query["redirect_uri"],
-            code_challenge=query["code_challenge"],
-            code_challenge_method=query["code_challenge_method"],
-            scope=scopes,
-            resource=query["resource"],
-            session_id=session_id,
-            subject=imap_username,
-            expires_at=int(time.time()) + self.config.oauth.authorization_code_ttl_seconds,
-        ))
+        self.store.save_code(
+            AuthorizationCode(
+                code=self._stored_code(code),
+                client_id=query["client_id"],
+                redirect_uri=query["redirect_uri"],
+                code_challenge=query["code_challenge"],
+                code_challenge_method=query["code_challenge_method"],
+                scope=scopes,
+                resource=query["resource"],
+                session_id=session_id,
+                subject=subject,
+                expires_at=int(time.time()) + self.config.oauth.authorization_code_ttl_seconds,
+            )
+        )
         separator = "&" if "?" in query["redirect_uri"] else "?"
-        return f"{query['redirect_uri']}{separator}{urlencode({'code': code, 'state': query.get('state', '')})}"
+        response = {"code": code, "state": query.get("state", "")}
+        if self.config.oauth.strict:
+            response["iss"] = self.config.oauth.issuer
+            if "state" not in query:
+                del response["state"]
+        return f"{query['redirect_uri']}{separator}{urlencode(response)}"
+
+    def _stored_code(self, code: str) -> str:
+        if not self.config.oauth.strict:
+            return code
+        return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+    def _validate_token_resource(self, payload: dict[str, str]) -> None:
+        if self.config.oauth.strict and payload.get("resource") != self.config.oauth.audience:
+            raise OAuthError("invalid_target", "resource does not match this MCP server")
 
     def exchange_code(self, payload: dict[str, str]) -> dict[str, object]:
         if payload.get("grant_type") == "refresh_token":
             return self.exchange_refresh_token(payload)
         if payload.get("grant_type") != "authorization_code":
-            raise OAuthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token")
+            raise OAuthError(
+                "unsupported_grant_type", "grant_type must be authorization_code or refresh_token"
+            )
         code_value = payload.get("code", "")
-        code = self.store.get_code(code_value)
+        self._validate_token_resource(payload)
+        code = self.store.get_code(self._stored_code(code_value))
         if code is None:
             raise OAuthError("invalid_grant", "Unknown authorization code")
-        if code.used:
-            self.store.revoke_session(code.session_id)
-            raise OAuthError("invalid_grant", "Authorization code has already been used")
+        if self.config.oauth.strict and code.resource != self.config.oauth.audience:
+            raise OAuthError("invalid_grant", "Authorization code has a different resource")
         if code.expires_at <= int(time.time()):
             raise OAuthError("invalid_grant", "Authorization code has expired")
         if payload.get("client_id") != code.client_id:
@@ -580,13 +756,15 @@ class OAuthService:
         if payload.get("redirect_uri") != code.redirect_uri:
             raise OAuthError("invalid_grant", "redirect_uri does not match authorization code")
         verifier = payload.get("code_verifier", "")
+        if self.config.oauth.strict and not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier):
+            raise OAuthError("invalid_grant", "Invalid PKCE verifier")
         try:
             challenge = _b64url_encode(hashlib.sha256(verifier.encode("ascii")).digest())
         except UnicodeEncodeError as exc:
             raise OAuthError("invalid_grant", "code_verifier must be ASCII") from exc
         if not hmac.compare_digest(challenge, code.code_challenge):
             raise OAuthError("invalid_grant", "PKCE verification failed")
-        if not self.store.mark_code_used(code.code):
+        if code.used or not self.store.mark_code_used(code.code):
             self.store.revoke_session(code.session_id)
             raise OAuthError("invalid_grant", "Authorization code has already been used")
         expires_at = int(time.time()) + self.config.oauth.access_token_ttl_seconds
@@ -620,41 +798,40 @@ class OAuthService:
         }
 
     def exchange_refresh_token(self, payload: dict[str, str]) -> dict[str, object]:
+        self._validate_token_resource(payload)
         refresh_token = payload.get("refresh_token", "")
         client_id = payload.get("client_id", "")
         record = self.store.get_refresh_token(self.hash_refresh_token(refresh_token))
         if record is None:
             raise OAuthError("invalid_grant", "Unknown refresh token")
+        if record.client_id != client_id:
+            raise OAuthError("invalid_client", "client_id does not match refresh token")
         if record.revoked:
             self.store.revoke_session(record.session_id)
             raise OAuthError("invalid_grant", "Refresh token has been revoked")
         if record.expires_at <= int(time.time()):
             raise OAuthError("invalid_grant", "Refresh token has expired")
-        if record.client_id != client_id:
-            raise OAuthError("invalid_client", "client_id does not match refresh token")
         session = self.store.get_session(record.session_id)
         if session is None or session.revoked:
             raise OAuthError("invalid_session", "Credential session is no longer available")
 
-        self.store.revoke_refresh_token(record.token_hash)
+        scopes = tuple(payload["scope"].split()) if "scope" in payload else record.scopes
+        if not scopes or not set(scopes).issubset(record.scopes):
+            raise OAuthError("invalid_scope", "Refresh cannot increase scopes")
         new_refresh_token = f"refresh-{secrets.token_urlsafe(32)}"
-        self.store.save_refresh_token(
-            RefreshTokenRecord(
-                token_hash=self.hash_refresh_token(new_refresh_token),
-                client_id=record.client_id,
-                session_id=record.session_id,
-                subject=record.subject,
-                scopes=record.scopes,
-                expires_at=int(time.time()) + self.config.oauth.refresh_token_ttl_seconds,
-            )
+        replacement = replace(
+            record, token_hash=self.hash_refresh_token(new_refresh_token), scopes=scopes
         )
+        if not self.store.rotate_refresh_token(record, replacement):
+            self.store.revoke_session(record.session_id)
+            raise OAuthError("invalid_grant", "Refresh token has already been consumed")
         expires_at = int(time.time()) + self.config.oauth.access_token_ttl_seconds
         access_token = self.signer.issue(
             TokenClaims(
                 issuer=self.config.oauth.issuer,
                 audience=self.config.oauth.audience,
                 subject=record.subject,
-                scopes=record.scopes,
+                scopes=scopes,
                 session_id=record.session_id,
                 expires_at=expires_at,
             )
@@ -664,13 +841,21 @@ class OAuthService:
             "refresh_token": new_refresh_token,
             "token_type": "Bearer",
             "expires_in": self.config.oauth.access_token_ttl_seconds,
-            "scope": " ".join(record.scopes),
+            "scope": " ".join(scopes),
         }
 
     def hash_refresh_token(self, refresh_token: str) -> str:
-        return hmac.new(self.config.oauth.signing_key.encode("utf-8"), refresh_token.encode("utf-8"), hashlib.sha256).hexdigest()
+        if self.config.oauth.strict:
+            refresh_token = f"{self.config.oauth.audience}\n{refresh_token}"
+        return hmac.new(
+            self.config.oauth.signing_key.encode("utf-8"),
+            refresh_token.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
 
-    def authenticate_bearer(self, authorization_header: str | None, *, required_scopes: tuple[str, ...] = ()) -> tuple[TokenClaims, MailCredentials]:
+    def authenticate_bearer(
+        self, authorization_header: str | None, *, required_scopes: tuple[str, ...] = ()
+    ) -> tuple[TokenClaims, MailCredentials]:
         if not authorization_header or not authorization_header.startswith("Bearer "):
             raise OAuthError("invalid_token", "Missing bearer token")
         token = authorization_header.removeprefix("Bearer ").strip()
@@ -685,8 +870,15 @@ class OAuthService:
         if session is None or session.revoked:
             raise OAuthError("invalid_session", "Credential session is no longer available")
         if claims.subject != session.subject:
-            raise OAuthError("invalid_token", "Bearer token subject does not match credential session")
-        credentials = self.vault.decrypt(session.encrypted_credentials)
+            raise OAuthError(
+                "invalid_token", "Bearer token subject does not match credential session"
+            )
+        if not set(claims.scopes).issubset(session.scopes):
+            raise OAuthError("invalid_token", "Bearer scopes exceed the credential session")
+        credentials = self.vault.decrypt(
+            session.encrypted_credentials,
+            binding=claims.session_id if self.config.oauth.strict else None,
+        )
         return claims, credentials
 
     def _verify_imap_login(self, username: str, password: str) -> None:
@@ -697,14 +889,37 @@ class OAuthService:
             raise OAuthError("access_denied", "IMAP login failed") from exc
 
 
-def _validate_redirect_uri(uri: str, allowed_patterns: tuple[str, ...]) -> None:
+def _validate_redirect_uri(
+    uri: str, allowed_patterns: tuple[str, ...], *, allow_loopback: bool = False
+) -> None:
     if len(uri) > MAX_REDIRECT_URI_LENGTH:
-        raise OAuthError("invalid_redirect_uri", f"redirect_uris must be at most {MAX_REDIRECT_URI_LENGTH} characters")
+        raise OAuthError(
+            "invalid_redirect_uri",
+            f"redirect_uris must be at most {MAX_REDIRECT_URI_LENGTH} characters",
+        )
     if any(char in CONTROL_CHARS for char in uri) or " " in uri or "\\" in uri:
-        raise OAuthError("invalid_redirect_uri", "redirect_uris must not contain whitespace, control characters, or backslashes")
-    parsed = urlparse(uri)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
-        raise OAuthError("invalid_redirect_uri", "redirect_uris must be absolute https URLs without userinfo or fragments")
+        raise OAuthError(
+            "invalid_redirect_uri",
+            "redirect_uris must not contain whitespace, control characters, or backslashes",
+        )
+    try:
+        parsed = urlparse(uri)
+        _ = parsed.port
+    except ValueError as exc:
+        raise OAuthError("invalid_redirect_uri", "Invalid callback URL") from exc
+    loopback = (
+        allow_loopback and parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "::1"}
+    )
+    if (
+        (parsed.scheme != "https" and not loopback)
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.fragment
+    ):
+        raise OAuthError(
+            "invalid_redirect_uri",
+            "redirect_uris must be absolute https URLs without userinfo or fragments",
+        )
     if not allowed_patterns:
         raise OAuthError("invalid_redirect_uri", "No OAuth redirect URI allowlist is configured")
     if not any(re.fullmatch(pattern, uri) for pattern in allowed_patterns):

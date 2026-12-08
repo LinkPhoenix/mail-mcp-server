@@ -9,14 +9,19 @@ from typing import Any, cast
 from .audit import AuditEvent, AuditLogger
 from .capabilities import CapabilityError, ensure_action_enabled
 from .config import AppConfig
-from .errors import AuthSessionError, BackendUnavailableError, InvalidInputError, MCPError, PermissionDisabledError
+from .errors import (
+    AuthSessionError,
+    BackendUnavailableError,
+    InvalidInputError,
+    MCPError,
+    PermissionDisabledError,
+)
 from .imap_adapter import ImapAdapter
 from .oauth import MailCredentials
 from .read_tools import ReadOnlyMailboxService
 from .send_tools import SendEmailService, parse_outbound_attachments
 from .smtp_adapter import SmtpAdapter
 from .write_tools import WriteMailboxService
-
 
 READ_SCOPE = "mail:read"
 SEND_SCOPE = "mail:send"
@@ -101,7 +106,10 @@ _SEARCH_CRITERIA_SCHEMA: dict[str, Any] = {
             "required": ["type", "value"],
             "properties": {
                 "type": {"type": "string", "const": "uid"},
-                "value": {"type": "string", "pattern": "^(\\*|[1-9][0-9]*)(:(\\*|[1-9][0-9]*))?(,(\\*|[1-9][0-9]*)(:(\\*|[1-9][0-9]*))?)*$"},
+                "value": {
+                    "type": "string",
+                    "pattern": "^(\\*|[1-9][0-9]*)(:(\\*|[1-9][0-9]*))?(,(\\*|[1-9][0-9]*)(:(\\*|[1-9][0-9]*))?)*$",
+                },
             },
             "additionalProperties": False,
         },
@@ -119,14 +127,23 @@ _SEARCH_CRITERIA_SCHEMA: dict[str, Any] = {
             "type": "object",
             "description": "Match all child criteria.",
             "required": ["and"],
-            "properties": {"and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/searchCriteria"}}},
+            "properties": {
+                "and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/searchCriteria"}}
+            },
             "additionalProperties": False,
         },
         {
             "type": "object",
             "description": "Match either of exactly two child criteria.",
             "required": ["or"],
-            "properties": {"or": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/searchCriteria"}}},
+            "properties": {
+                "or": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"$ref": "#/$defs/searchCriteria"},
+                }
+            },
             "additionalProperties": False,
         },
         {
@@ -161,29 +178,69 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["query"],
         "additionalProperties": False,
         "properties": {
-            "query": {"type": "string", "minLength": 1, "description": "Text to search across message text, subject, and body."},
-            "folder": {"type": "string", "default": "INBOX", "description": "Mailbox folder to search. Defaults to INBOX."},
+            "query": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Text to search across message text, subject, and body.",
+            },
+            "folder": {
+                "type": "string",
+                "default": "INBOX",
+                "description": "Mailbox folder to search. Defaults to INBOX.",
+            },
             "from": {"type": "string", "minLength": 1, "description": "Optional sender filter."},
             "to": {"type": "string", "minLength": 1, "description": "Optional recipient filter."},
-            "subject": {"type": "string", "minLength": 1, "description": "Optional subject filter."},
-            "since": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Optional inclusive message date lower bound in YYYY-MM-DD format."},
-            "before": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Optional exclusive message date upper bound in YYYY-MM-DD format."},
+            "subject": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional subject filter.",
+            },
+            "since": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Optional inclusive message date lower bound in YYYY-MM-DD format.",
+            },
+            "before": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Optional exclusive message date upper bound in YYYY-MM-DD format.",
+            },
             "unread": {"type": "boolean", "description": "When true, only return unread messages."},
-            "limit": {"type": "integer", "default": 25, "description": "Maximum matching IMAP UIDs to return."},
+            "limit": {
+                "type": "integer",
+                "default": 25,
+                "description": "Maximum matching IMAP UIDs to return.",
+            },
         },
     },
     "list_emails": {
         "type": "object",
         "required": ["folder"],
-        "properties": {"folder": {"type": "string"}, "offset": {"type": "integer", "default": 0}, "limit": {"type": "integer", "default": 20}},
+        "properties": {
+            "folder": {"type": "string"},
+            "offset": {"type": "integer", "default": 0},
+            "limit": {"type": "integer", "default": 20},
+        },
     },
     "get_recent_mail": {
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "folder": {"type": "string", "default": "INBOX", "description": "Mailbox folder to list. Defaults to INBOX."},
-            "offset": {"type": "integer", "default": 0, "description": "Zero-based offset into the recent-message listing."},
-            "limit": {"type": "integer", "default": 20, "description": "Maximum number of message summaries to return."},
+            "folder": {
+                "type": "string",
+                "default": "INBOX",
+                "description": "Mailbox folder to list. Defaults to INBOX.",
+            },
+            "offset": {
+                "type": "integer",
+                "default": 0,
+                "description": "Zero-based offset into the recent-message listing.",
+            },
+            "limit": {
+                "type": "integer",
+                "default": 20,
+                "description": "Maximum number of message summaries to return.",
+            },
         },
     },
     "read_email": {
@@ -192,7 +249,11 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "folder": {"type": "string", "description": "Mailbox folder containing the message."},
             "uid": {"type": "string", "description": "Single IMAP UID of the message to read."},
-            "max_chars": {"type": "integer", "default": 20000, "description": "Maximum body characters to return before truncation."},
+            "max_chars": {
+                "type": "integer",
+                "default": 20000,
+                "description": "Maximum body characters to return before truncation.",
+            },
         },
     },
     "get_email_headers": {
@@ -201,8 +262,15 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "additionalProperties": False,
         "properties": {
             "folder": {"type": "string", "description": "Mailbox folder containing the message."},
-            "uid": {"type": "string", "description": "Single IMAP UID of the message whose raw headers should be returned."},
-            "max_chars": {"type": "integer", "default": 20000, "description": "Maximum raw header characters to return before truncation."},
+            "uid": {
+                "type": "string",
+                "description": "Single IMAP UID of the message whose raw headers should be returned.",
+            },
+            "max_chars": {
+                "type": "integer",
+                "default": 20000,
+                "description": "Maximum raw header characters to return before truncation.",
+            },
         },
     },
     "get_email_attachment": {
@@ -220,7 +288,11 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "object",
         "required": ["to_addresses", "subject", "body_text"],
         "properties": {
-            "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
+            "to_addresses": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Recipient email addresses.",
+            },
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -230,21 +302,38 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
                     "required": ["filename", "content_type", "content_base64"],
                     "additionalProperties": False,
                     "properties": {
-                        "filename": {"type": "string", "description": "Attachment filename without path separators."},
-                        "content_type": {"type": "string", "description": "Attachment MIME content type."},
-                        "content_base64": {"type": "string", "description": "Base64-encoded attachment bytes."},
+                        "filename": {
+                            "type": "string",
+                            "description": "Attachment filename without path separators.",
+                        },
+                        "content_type": {
+                            "type": "string",
+                            "description": "Attachment MIME content type.",
+                        },
+                        "content_base64": {
+                            "type": "string",
+                            "description": "Base64-encoded attachment bytes.",
+                        },
                     },
                 },
                 "default": [],
             },
-            "append_to_sent": {"type": "boolean", "default": True, "description": "When true, append the sent message to the configured sent folder after SMTP delivery."},
+            "append_to_sent": {
+                "type": "boolean",
+                "default": True,
+                "description": "When true, append the sent message to the configured sent folder after SMTP delivery.",
+            },
         },
     },
     "send_mail": {
         "type": "object",
         "required": ["to_addresses", "subject", "body_text"],
         "properties": {
-            "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
+            "to_addresses": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Recipient email addresses.",
+            },
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -254,30 +343,55 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
                     "required": ["filename", "content_type", "content_base64"],
                     "additionalProperties": False,
                     "properties": {
-                        "filename": {"type": "string", "description": "Attachment filename without path separators."},
-                        "content_type": {"type": "string", "description": "Attachment MIME content type."},
-                        "content_base64": {"type": "string", "description": "Base64-encoded attachment bytes."},
+                        "filename": {
+                            "type": "string",
+                            "description": "Attachment filename without path separators.",
+                        },
+                        "content_type": {
+                            "type": "string",
+                            "description": "Attachment MIME content type.",
+                        },
+                        "content_base64": {
+                            "type": "string",
+                            "description": "Base64-encoded attachment bytes.",
+                        },
                     },
                 },
                 "default": [],
             },
-            "append_to_sent": {"type": "boolean", "default": True, "description": "When true, append the sent message to the configured sent folder after SMTP delivery."},
+            "append_to_sent": {
+                "type": "boolean",
+                "default": True,
+                "description": "When true, append the sent message to the configured sent folder after SMTP delivery.",
+            },
         },
     },
     "mark_read_state": {
         "type": "object",
         "required": ["folder", "uid", "is_read"],
-        "properties": {"folder": {"type": "string"}, "uid": {"type": "string"}, "is_read": {"type": "boolean"}},
+        "properties": {
+            "folder": {"type": "string"},
+            "uid": {"type": "string"},
+            "is_read": {"type": "boolean"},
+        },
     },
     "move_email": {
         "type": "object",
         "required": ["source_folder", "target_folder", "uid"],
-        "properties": {"source_folder": {"type": "string"}, "target_folder": {"type": "string"}, "uid": {"type": "string"}},
+        "properties": {
+            "source_folder": {"type": "string"},
+            "target_folder": {"type": "string"},
+            "uid": {"type": "string"},
+        },
     },
     "copy_email": {
         "type": "object",
         "required": ["source_folder", "target_folder", "uid"],
-        "properties": {"source_folder": {"type": "string"}, "target_folder": {"type": "string"}, "uid": {"type": "string"}},
+        "properties": {
+            "source_folder": {"type": "string"},
+            "target_folder": {"type": "string"},
+            "uid": {"type": "string"},
+        },
     },
     "delete_email_permanent": {
         "type": "object",
@@ -370,7 +484,16 @@ _OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "read_email": {
         "type": "object",
-        "required": ["uid", "subject", "from_address", "to", "date", "body_text", "attachments", "truncated"],
+        "required": [
+            "uid",
+            "subject",
+            "from_address",
+            "to",
+            "date",
+            "body_text",
+            "attachments",
+            "truncated",
+        ],
         "additionalProperties": False,
         "properties": {
             "uid": {"type": "string"},
@@ -383,7 +506,14 @@ _OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "required": ["attachment_id", "filename", "content_type", "size_bytes", "retrievable", "blocked_reason"],
+                    "required": [
+                        "attachment_id",
+                        "filename",
+                        "content_type",
+                        "size_bytes",
+                        "retrievable",
+                        "blocked_reason",
+                    ],
                     "additionalProperties": False,
                     "properties": {
                         "attachment_id": {"type": "string"},
@@ -428,17 +558,72 @@ _OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "sender_email": {"type": "string"},
         },
     },
-    "send_email": {"type": "object", "required": ["sent"], "additionalProperties": False, "properties": {"sent": {"type": "boolean"}}},
-    "send_mail": {"type": "object", "required": ["sent"], "additionalProperties": False, "properties": {"sent": {"type": "boolean"}}},
-    "mark_read_state": {"type": "object", "required": ["updated"], "additionalProperties": False, "properties": {"updated": {"type": "boolean"}}},
-    "move_email": {"type": "object", "required": ["moved"], "additionalProperties": False, "properties": {"moved": {"type": "boolean"}}},
-    "copy_email": {"type": "object", "required": ["copied"], "additionalProperties": False, "properties": {"copied": {"type": "boolean"}}},
-    "delete_email_permanent": {"type": "object", "required": ["deleted"], "additionalProperties": False, "properties": {"deleted": {"type": "boolean"}}},
-    "move_to_trash": {"type": "object", "required": ["trashed"], "additionalProperties": False, "properties": {"trashed": {"type": "boolean"}}},
-    "empty_trash": {"type": "object", "required": ["emptied"], "additionalProperties": False, "properties": {"emptied": {"type": "boolean"}}},
-    "create_folder": {"type": "object", "required": ["created"], "additionalProperties": False, "properties": {"created": {"type": "boolean"}}},
-    "rename_folder": {"type": "object", "required": ["renamed"], "additionalProperties": False, "properties": {"renamed": {"type": "boolean"}}},
-    "delete_folder": {"type": "object", "required": ["deleted"], "additionalProperties": False, "properties": {"deleted": {"type": "boolean"}}},
+    "send_email": {
+        "type": "object",
+        "required": ["sent"],
+        "additionalProperties": False,
+        "properties": {"sent": {"type": "boolean"}},
+    },
+    "send_mail": {
+        "type": "object",
+        "required": ["sent"],
+        "additionalProperties": False,
+        "properties": {"sent": {"type": "boolean"}},
+    },
+    "mark_read_state": {
+        "type": "object",
+        "required": ["updated"],
+        "additionalProperties": False,
+        "properties": {"updated": {"type": "boolean"}},
+    },
+    "move_email": {
+        "type": "object",
+        "required": ["moved"],
+        "additionalProperties": False,
+        "properties": {"moved": {"type": "boolean"}},
+    },
+    "copy_email": {
+        "type": "object",
+        "required": ["copied"],
+        "additionalProperties": False,
+        "properties": {"copied": {"type": "boolean"}},
+    },
+    "delete_email_permanent": {
+        "type": "object",
+        "required": ["deleted"],
+        "additionalProperties": False,
+        "properties": {"deleted": {"type": "boolean"}},
+    },
+    "move_to_trash": {
+        "type": "object",
+        "required": ["trashed"],
+        "additionalProperties": False,
+        "properties": {"trashed": {"type": "boolean"}},
+    },
+    "empty_trash": {
+        "type": "object",
+        "required": ["emptied"],
+        "additionalProperties": False,
+        "properties": {"emptied": {"type": "boolean"}},
+    },
+    "create_folder": {
+        "type": "object",
+        "required": ["created"],
+        "additionalProperties": False,
+        "properties": {"created": {"type": "boolean"}},
+    },
+    "rename_folder": {
+        "type": "object",
+        "required": ["renamed"],
+        "additionalProperties": False,
+        "properties": {"renamed": {"type": "boolean"}},
+    },
+    "delete_folder": {
+        "type": "object",
+        "required": ["deleted"],
+        "additionalProperties": False,
+        "properties": {"deleted": {"type": "boolean"}},
+    },
 }
 
 
@@ -453,10 +638,29 @@ class ToolDefinition:
 
 
 def _tool_annotations(name: str) -> dict[str, Any]:
-    if name in {"send_email", "send_mail", "mark_read_state", "move_email", "copy_email", "delete_email_permanent", "move_to_trash", "empty_trash", "create_folder", "rename_folder", "delete_folder"}:
+    if name in {
+        "send_email",
+        "send_mail",
+        "mark_read_state",
+        "move_email",
+        "copy_email",
+        "delete_email_permanent",
+        "move_to_trash",
+        "empty_trash",
+        "create_folder",
+        "rename_folder",
+        "delete_folder",
+    }:
         return {
             "readOnlyHint": False,
-            "destructiveHint": name in {"send_email", "send_mail", "delete_email_permanent", "empty_trash", "delete_folder"},
+            "destructiveHint": name
+            in {
+                "send_email",
+                "send_mail",
+                "delete_email_permanent",
+                "empty_trash",
+                "delete_folder",
+            },
             "openWorldHint": name in {"send_email", "send_mail"},
         }
     return {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
@@ -484,26 +688,102 @@ def _tool_definition(
 TOOL_DEFINITIONS: dict[str, ToolDefinition] = {
     definition.name: definition
     for definition in (
-        _tool_definition("list_folders", (READ_SCOPE,), "Use this when the user wants to see mailbox folders for the authenticated email account."),
-        _tool_definition("search_emails", (READ_SCOPE,), "Use this when the user needs structured IMAP search in a specific folder and wants matching IMAP UIDs."),
-        _tool_definition("search_mail", (READ_SCOPE,), "Use this when the user asks to find email by text, sender, recipient, subject, date, or unread state."),
-        _tool_definition("list_emails", (READ_SCOPE,), "Use this when the user wants paginated email summaries from a specific folder."),
-        _tool_definition("get_recent_mail", (READ_SCOPE,), "Use this when the user asks for recent email summaries, usually from INBOX."),
-        _tool_definition("read_email", (READ_SCOPE,), "Use this when the user wants to read one email by IMAP UID, including bounded body text and attachment metadata."),
-        _tool_definition("get_email_headers", (READ_SCOPE,), "Use this when the user wants the original raw headers or source headers for one email by IMAP UID."),
-        _tool_definition("get_email_attachment", (READ_SCOPE,), "Use this when the user asks to retrieve one allowed email attachment as base64 content."),
-        _tool_definition("get_sender_identity", (SEND_SCOPE,), "Use this when the user asks which display name and email address this connector uses for outgoing mail."),
-        _tool_definition("send_email", (SEND_SCOPE,), "Use this when the user explicitly asks to send an email through the authenticated SMTP account."),
-        _tool_definition("send_mail", (SEND_SCOPE,), "Use this when the user explicitly asks to send mail through the authenticated SMTP account."),
-        _tool_definition("mark_read_state", (WRITE_SCOPE,), "Use this when the user asks to mark an email read or unread."),
-        _tool_definition("move_email", (WRITE_SCOPE,), "Use this when the user asks to move an email from one folder to another."),
-        _tool_definition("copy_email", (WRITE_SCOPE,), "Use this when the user asks to copy an email from one folder to another."),
-        _tool_definition("delete_email_permanent", (WRITE_SCOPE,), "Use this when the user explicitly asks to permanently delete and expunge an email."),
-        _tool_definition("move_to_trash", (WRITE_SCOPE,), "Use this when the user asks to move an email to the configured trash folder."),
-        _tool_definition("empty_trash", (WRITE_SCOPE,), "Use this when the user explicitly asks to permanently delete all mail in the configured trash folder."),
-        _tool_definition("create_folder", (WRITE_SCOPE,), "Use this when the user asks to create an IMAP folder."),
-        _tool_definition("rename_folder", (WRITE_SCOPE,), "Use this when the user asks to rename an IMAP folder."),
-        _tool_definition("delete_folder", (WRITE_SCOPE,), "Use this when the user asks to delete an IMAP folder using the server's default IMAP DELETE behavior."),
+        _tool_definition(
+            "list_folders",
+            (READ_SCOPE,),
+            "Use this when the user wants to see mailbox folders for the authenticated email account.",
+        ),
+        _tool_definition(
+            "search_emails",
+            (READ_SCOPE,),
+            "Use this when the user needs structured IMAP search in a specific folder and wants matching IMAP UIDs.",
+        ),
+        _tool_definition(
+            "search_mail",
+            (READ_SCOPE,),
+            "Use this when the user asks to find email by text, sender, recipient, subject, date, or unread state.",
+        ),
+        _tool_definition(
+            "list_emails",
+            (READ_SCOPE,),
+            "Use this when the user wants paginated email summaries from a specific folder.",
+        ),
+        _tool_definition(
+            "get_recent_mail",
+            (READ_SCOPE,),
+            "Use this when the user asks for recent email summaries, usually from INBOX.",
+        ),
+        _tool_definition(
+            "read_email",
+            (READ_SCOPE,),
+            "Use this when the user wants to read one email by IMAP UID, including bounded body text and attachment metadata.",
+        ),
+        _tool_definition(
+            "get_email_headers",
+            (READ_SCOPE,),
+            "Use this when the user wants the original raw headers or source headers for one email by IMAP UID.",
+        ),
+        _tool_definition(
+            "get_email_attachment",
+            (READ_SCOPE,),
+            "Use this when the user asks to retrieve one allowed email attachment as base64 content.",
+        ),
+        _tool_definition(
+            "get_sender_identity",
+            (SEND_SCOPE,),
+            "Use this when the user asks which display name and email address this connector uses for outgoing mail.",
+        ),
+        _tool_definition(
+            "send_email",
+            (SEND_SCOPE,),
+            "Use this when the user explicitly asks to send an email through the authenticated SMTP account.",
+        ),
+        _tool_definition(
+            "send_mail",
+            (SEND_SCOPE,),
+            "Use this when the user explicitly asks to send mail through the authenticated SMTP account.",
+        ),
+        _tool_definition(
+            "mark_read_state",
+            (WRITE_SCOPE,),
+            "Use this when the user asks to mark an email read or unread.",
+        ),
+        _tool_definition(
+            "move_email",
+            (WRITE_SCOPE,),
+            "Use this when the user asks to move an email from one folder to another.",
+        ),
+        _tool_definition(
+            "copy_email",
+            (WRITE_SCOPE,),
+            "Use this when the user asks to copy an email from one folder to another.",
+        ),
+        _tool_definition(
+            "delete_email_permanent",
+            (WRITE_SCOPE,),
+            "Use this when the user explicitly asks to permanently delete and expunge an email.",
+        ),
+        _tool_definition(
+            "move_to_trash",
+            (WRITE_SCOPE,),
+            "Use this when the user asks to move an email to the configured trash folder.",
+        ),
+        _tool_definition(
+            "empty_trash",
+            (WRITE_SCOPE,),
+            "Use this when the user explicitly asks to permanently delete all mail in the configured trash folder.",
+        ),
+        _tool_definition(
+            "create_folder", (WRITE_SCOPE,), "Use this when the user asks to create an IMAP folder."
+        ),
+        _tool_definition(
+            "rename_folder", (WRITE_SCOPE,), "Use this when the user asks to rename an IMAP folder."
+        ),
+        _tool_definition(
+            "delete_folder",
+            (WRITE_SCOPE,),
+            "Use this when the user asks to delete an IMAP folder using the server's default IMAP DELETE behavior.",
+        ),
     )
 }
 
@@ -536,7 +816,9 @@ class MailToolController:
         self.config = config
         self.imap_adapter = imap_adapter or ImapAdapter(config)
         self.smtp_adapter = smtp_adapter or SmtpAdapter(config)
-        self.audit_logger = audit_logger or AuditLogger(config.audit_log_dir, debug_unredacted_logs=config.debug_unredacted_logs)
+        self.audit_logger = audit_logger or AuditLogger(
+            config.audit_log_dir, debug_unredacted_logs=config.debug_unredacted_logs
+        )
         self.read_service = ReadOnlyMailboxService(self.imap_adapter, config)
         self.send_service = SendEmailService(self.smtp_adapter, self.imap_adapter, config)
         self.write_service = WriteMailboxService(self.imap_adapter, config)
@@ -549,7 +831,9 @@ class MailToolController:
                 {
                     "name": definition.name,
                     "description": _description_for(definition.name, self.config, credentials),
-                    "inputSchema": _schema_for(definition.name, definition.input_schema, self.config),
+                    "inputSchema": _schema_for(
+                        definition.name, definition.input_schema, self.config
+                    ),
                     "outputSchema": definition.output_schema,
                     "annotations": definition.annotations,
                     "securitySchemes": security_schemes,
@@ -558,58 +842,156 @@ class MailToolController:
             )
         return tools
 
-    def call_tool(self, name: str, arguments: dict[str, Any], credentials: MailCredentials, *, request_id: str, subject: str) -> Any:
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        credentials: MailCredentials,
+        *,
+        request_id: str,
+        subject: str,
+    ) -> Any:
         if name not in TOOL_DEFINITIONS:
             raise InvalidInputError(f"Unknown tool: {name}")
         if not isinstance(arguments, dict):
             raise InvalidInputError("tool arguments must be an object")
         try:
             _validate_tool_arguments(name, arguments)
-            result = self._dispatch(name, arguments, credentials, request_id=request_id, subject=subject)
+            result = self._dispatch(
+                name, arguments, credentials, request_id=request_id, subject=subject
+            )
             json_result = _jsonify(result)
-            self.audit_logger.log_tool_invocation(AuditEvent(request_id=request_id, mcp_user=subject, operation=name, success=True, arguments=arguments, result=json_result))
+            self.audit_logger.log_tool_invocation(
+                AuditEvent(
+                    request_id=request_id,
+                    mcp_user=subject,
+                    operation=name,
+                    success=True,
+                    arguments=arguments,
+                    result=json_result,
+                )
+            )
             return json_result
         except MCPError as exc:
-            self.audit_logger.log_tool_invocation(_failure_event(request_id, subject, name, arguments, exc, exc.code, include_traceback=self.config.debug_unredacted_logs))
+            self.audit_logger.log_tool_invocation(
+                _failure_event(
+                    request_id,
+                    subject,
+                    name,
+                    arguments,
+                    exc,
+                    exc.code,
+                    include_traceback=self.config.debug_unredacted_logs,
+                )
+            )
             raise
         except Exception as exc:
-            self.audit_logger.log_tool_invocation(_failure_event(request_id, subject, name, arguments, exc, "backend_unavailable", include_traceback=self.config.debug_unredacted_logs))
+            self.audit_logger.log_tool_invocation(
+                _failure_event(
+                    request_id,
+                    subject,
+                    name,
+                    arguments,
+                    exc,
+                    "backend_unavailable",
+                    include_traceback=self.config.debug_unredacted_logs,
+                )
+            )
             raise BackendUnavailableError("Unexpected tool failure") from exc
 
-    def _dispatch(self, name: str, args: dict[str, Any], c: MailCredentials, *, request_id: str, subject: str) -> Any:
+    def _dispatch(
+        self, name: str, args: dict[str, Any], c: MailCredentials, *, request_id: str, subject: str
+    ) -> Any:
         if name == "list_folders":
             return {"folders": self.read_service.list_folders(c.imap_username, c.imap_password)}
         if name == "search_emails":
-            return {"uids": self.read_service.search_emails(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), args["criteria"], _optional_int(args, "limit", 50))}
+            return {
+                "uids": self.read_service.search_emails(
+                    c.imap_username,
+                    c.imap_password,
+                    _required_raw_str(args, "folder"),
+                    args["criteria"],
+                    _optional_int(args, "limit", 50),
+                )
+            }
         if name == "search_mail":
             criteria = _search_mail_criteria(args)
-            return {"uids": self.read_service.search_emails(c.imap_username, c.imap_password, _optional_str(args, "folder", "INBOX"), criteria, _optional_int(args, "limit", 25))}
+            return {
+                "uids": self.read_service.search_emails(
+                    c.imap_username,
+                    c.imap_password,
+                    _optional_str(args, "folder", "INBOX"),
+                    criteria,
+                    _optional_int(args, "limit", 25),
+                )
+            }
         if name == "list_emails":
-            return {"emails": self.read_service.list_emails(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), _optional_int(args, "offset", 0), _optional_int(args, "limit", 20))}
+            return {
+                "emails": self.read_service.list_emails(
+                    c.imap_username,
+                    c.imap_password,
+                    _required_raw_str(args, "folder"),
+                    _optional_int(args, "offset", 0),
+                    _optional_int(args, "limit", 20),
+                )
+            }
         if name == "get_recent_mail":
-            return {"emails": self.read_service.list_emails(c.imap_username, c.imap_password, _optional_str(args, "folder", "INBOX"), _optional_int(args, "offset", 0), _optional_int(args, "limit", 20))}
+            return {
+                "emails": self.read_service.list_emails(
+                    c.imap_username,
+                    c.imap_password,
+                    _optional_str(args, "folder", "INBOX"),
+                    _optional_int(args, "offset", 0),
+                    _optional_int(args, "limit", 20),
+                )
+            }
         if name == "read_email":
             max_chars = _optional_int(args, "max_chars", 20000)
-            result = self.read_service.read_email(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), _required_raw_str(args, "uid"), max_chars)
+            result = self.read_service.read_email(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "folder"),
+                _required_raw_str(args, "uid"),
+                max_chars,
+            )
             out = _jsonify(result)
             out["truncated"] = len(result.body_text) >= max_chars
             return out
         if name == "get_email_headers":
-            result = self.read_service.get_email_headers(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), _required_raw_str(args, "uid"), _optional_int(args, "max_chars", 20000))
-            return _jsonify(result)
+            headers = self.read_service.get_email_headers(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "folder"),
+                _required_raw_str(args, "uid"),
+                _optional_int(args, "max_chars", 20000),
+            )
+            return _jsonify(headers)
         if name == "get_email_attachment":
-            return self.read_service.get_email_attachment(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), _required_raw_str(args, "uid"), _required_raw_str(args, "attachment_id"))
+            return self.read_service.get_email_attachment(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "folder"),
+                _required_raw_str(args, "uid"),
+                _required_raw_str(args, "attachment_id"),
+            )
         if name == "get_sender_identity":
             if not c.sender_email:
-                raise AuthSessionError("Sender identity is missing; reauthorize to view sender identity")
-            return {"sender_display_name": c.sender_display_name or "", "sender_email": c.sender_email}
+                raise AuthSessionError(
+                    "Sender identity is missing; reauthorize to view sender identity"
+                )
+            return {
+                "sender_display_name": c.sender_display_name or "",
+                "sender_email": c.sender_email,
+            }
         if name in {"send_email", "send_mail"}:
             try:
                 ensure_action_enabled("send_email", self.config)
             except CapabilityError as exc:
                 raise PermissionDisabledError(str(exc)) from exc
             if not c.sender_email:
-                raise AuthSessionError("Sender identity is missing; reauthorize before sending email")
+                raise AuthSessionError(
+                    "Sender identity is missing; reauthorize before sending email"
+                )
             reply_to_override = "reply_to" in args
             self._audit_sender_override(args, c, request_id=request_id, subject=subject)
             attachments = parse_outbound_attachments(args.get("attachments", []), self.config)
@@ -629,35 +1011,74 @@ class MailToolController:
             )
             return {"sent": True}
         if name == "mark_read_state":
-            self.write_service.mark_read_state(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), _required_raw_str(args, "uid"), _required_bool(args, "is_read"))
+            self.write_service.mark_read_state(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "folder"),
+                _required_raw_str(args, "uid"),
+                _required_bool(args, "is_read"),
+            )
             return {"updated": True}
         if name == "move_email":
-            self.write_service.move_email(c.imap_username, c.imap_password, _required_raw_str(args, "source_folder"), _required_raw_str(args, "target_folder"), _required_raw_str(args, "uid"))
+            self.write_service.move_email(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "source_folder"),
+                _required_raw_str(args, "target_folder"),
+                _required_raw_str(args, "uid"),
+            )
             return {"moved": True}
         if name == "copy_email":
-            self.write_service.copy_email(c.imap_username, c.imap_password, _required_raw_str(args, "source_folder"), _required_raw_str(args, "target_folder"), _required_raw_str(args, "uid"))
+            self.write_service.copy_email(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "source_folder"),
+                _required_raw_str(args, "target_folder"),
+                _required_raw_str(args, "uid"),
+            )
             return {"copied": True}
         if name == "delete_email_permanent":
-            self.write_service.delete_email_permanent(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), _required_raw_str(args, "uid"))
+            self.write_service.delete_email_permanent(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "folder"),
+                _required_raw_str(args, "uid"),
+            )
             return {"deleted": True}
         if name == "move_to_trash":
-            self.write_service.move_to_trash(c.imap_username, c.imap_password, _required_raw_str(args, "source_folder"), _required_raw_str(args, "uid"))
+            self.write_service.move_to_trash(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "source_folder"),
+                _required_raw_str(args, "uid"),
+            )
             return {"trashed": True}
         if name == "empty_trash":
             self.write_service.empty_trash(c.imap_username, c.imap_password)
             return {"emptied": True}
         if name == "create_folder":
-            self.write_service.create_folder(c.imap_username, c.imap_password, _required_raw_str(args, "folder"))
+            self.write_service.create_folder(
+                c.imap_username, c.imap_password, _required_raw_str(args, "folder")
+            )
             return {"created": True}
         if name == "rename_folder":
-            self.write_service.rename_folder(c.imap_username, c.imap_password, _required_raw_str(args, "source_folder"), _required_raw_str(args, "target_folder"))
+            self.write_service.rename_folder(
+                c.imap_username,
+                c.imap_password,
+                _required_raw_str(args, "source_folder"),
+                _required_raw_str(args, "target_folder"),
+            )
             return {"renamed": True}
         if name == "delete_folder":
-            self.write_service.delete_folder(c.imap_username, c.imap_password, _required_raw_str(args, "folder"))
+            self.write_service.delete_folder(
+                c.imap_username, c.imap_password, _required_raw_str(args, "folder")
+            )
             return {"deleted": True}
         raise InvalidInputError(f"Unknown tool: {name}")
 
-    def _audit_sender_override(self, args: dict[str, Any], credentials: MailCredentials, *, request_id: str, subject: str) -> None:
+    def _audit_sender_override(
+        self, args: dict[str, Any], credentials: MailCredentials, *, request_id: str, subject: str
+    ) -> None:
         requested_keys = {"from_address", "from_display_name", "reply_to"}
         if not requested_keys.intersection(args):
             return
@@ -808,7 +1229,16 @@ def _safe_optional(value: Any) -> str | None:
     return str(value)
 
 
-def _failure_event(request_id: str, subject: str, operation: str, arguments: dict[str, Any], exc: BaseException, failure_class: str, *, include_traceback: bool) -> AuditEvent:
+def _failure_event(
+    request_id: str,
+    subject: str,
+    operation: str,
+    arguments: dict[str, Any],
+    exc: BaseException,
+    failure_class: str,
+    *,
+    include_traceback: bool,
+) -> AuditEvent:
     metadata = getattr(exc, "metadata", None)
     return AuditEvent(
         request_id=request_id,
@@ -821,7 +1251,9 @@ def _failure_event(request_id: str, subject: str, operation: str, arguments: dic
         exception_type=type(exc).__name__,
         exception_message=str(exc),
         exception_cause=_exception_cause_chain(exc),
-        exception_traceback="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)) if include_traceback else None,
+        exception_traceback="".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        if include_traceback
+        else None,
     )
 
 
@@ -840,11 +1272,15 @@ def _schema_for(name: str, schema: dict[str, Any], config: AppConfig) -> dict[st
         out["description"] = _attachment_policy_text(config)
     if name == "send_email":
         policy = config.attachment_policy
-        out["properties"]["attachments"]["description"] = f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. { _attachment_blocklist_text(config) } If any attachment is invalid or blocked, no email is sent."
+        out["properties"]["attachments"]["description"] = (
+            f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. {_attachment_blocklist_text(config)} If any attachment is invalid or blocked, no email is sent."
+        )
         out["properties"]["attachments"]["maxItems"] = policy.max_count
     if name == "send_mail":
         policy = config.attachment_policy
-        out["properties"]["attachments"]["description"] = f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. { _attachment_blocklist_text(config) } If any attachment is invalid or blocked, no email is sent."
+        out["properties"]["attachments"]["description"] = (
+            f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. {_attachment_blocklist_text(config)} If any attachment is invalid or blocked, no email is sent."
+        )
         out["properties"]["attachments"]["maxItems"] = policy.max_count
     return out
 
@@ -852,7 +1288,9 @@ def _schema_for(name: str, schema: dict[str, Any], config: AppConfig) -> dict[st
 def _attachment_blocklist_text(config: AppConfig) -> str:
     policy = config.attachment_policy
     blocked_mimes = ", ".join(policy.blocked_mime_types) if policy.blocked_mime_types else "none"
-    blocked_extensions = ", ".join(policy.blocked_extensions) if policy.blocked_extensions else "none"
+    blocked_extensions = (
+        ", ".join(policy.blocked_extensions) if policy.blocked_extensions else "none"
+    )
     return f"Blocked MIME types: {blocked_mimes}. Blocked extensions: {blocked_extensions}."
 
 
@@ -871,7 +1309,9 @@ def _mailbox_routing_text(config: AppConfig | None, credentials: MailCredentials
     return f"Use this with the authenticated {app_display_name} mailbox."
 
 
-def _description_for(name: str, config: AppConfig | None = None, credentials: MailCredentials | None = None) -> str:
+def _description_for(
+    name: str, config: AppConfig | None = None, credentials: MailCredentials | None = None
+) -> str:
     description = TOOL_DEFINITIONS[name].description
     routing_text = _mailbox_routing_text(config, credentials)
     if name == "get_email_attachment" and config is not None:
