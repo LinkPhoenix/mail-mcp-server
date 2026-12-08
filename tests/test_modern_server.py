@@ -615,6 +615,62 @@ async def test_oauth_http_validation_failures_and_cancel(settings_env, monkeypat
 
 
 @pytest.mark.anyio
+async def test_browser_consent_explains_scopes_and_recovers_without_echoing_credentials(
+    settings_env, monkeypatch
+):
+    monkeypatch.setenv("MAIL_ENABLE_ACTIONS", "draft,organize,folders")
+    app = create_app(imap=FakeImap())
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=ISSUER) as http,
+    ):
+        client = await http.post("/oauth/register", json={"redirect_uris": [CALLBACK]})
+        params = {
+            **_authorize(
+                client.json()["client_id"], "mail.read mail.draft mail.organize mail.folders.manage"
+            ),
+            "ui_locales": "fr-FR",
+        }
+        browser = {"accept": "text/html", "origin": ISSUER}
+        consent = await http.get("/oauth/authorize", params=params, headers=browser)
+        assert consent.status_code == 200
+        assert '<html lang="fr">' in consent.text
+        assert 'name="viewport"' in consent.text
+        assert "Autorisation" in consent.text
+        assert "Préparer et modifier des brouillons" in consent.text
+        assert "Marquer, archiver, copier et déplacer" in consent.text
+        assert "Créer et renommer des dossiers" in consent.text
+        assert "ni l’envoi ni la mise à la corbeille" in consent.text
+        assert "smtp_secret" not in consent.text
+        assert "formnovalidate" in consent.text
+        assert consent.headers["Referrer-Policy"] == "strict-origin"
+        assert "unsafe-inline" not in consent.headers["Content-Security-Policy"]
+        stylesheet = re.search(r"<style>(.*?)</style>", consent.text, re.S)[1]
+        digest = base64.b64encode(hashlib.sha256(stylesheet.encode()).digest()).decode()
+        assert f"style-src 'sha256-{digest}'" in consent.headers["Content-Security-Policy"]
+        form = {
+            "csrf": re.search(r'name="csrf" value="([^"]+)"', consent.text)[1],
+            "decision": "allow",
+            "account": "denied@example.com",
+            "imap_secret": "fixture-password-not-for-reflection",
+        }
+        denied = await http.post("/oauth/authorize", params=params, data=form, headers=browser)
+        assert denied.status_code == 400
+        assert "Recommencer" in denied.text and "activation d’IMAP" in denied.text
+        assert form["account"] not in denied.text and form["imap_secret"] not in denied.text
+        assert denied.headers["Referrer-Policy"] == "no-referrer"
+        replay = await http.post("/oauth/authorize", params=params, data=form, headers=browser)
+        assert replay.status_code == 400 and "formulaire a expiré" in replay.text
+        invalid = await http.get(
+            "/oauth/authorize",
+            params={**params, "redirect_uri": "https://invalid.example/cb"},
+            headers=browser,
+        )
+        assert invalid.status_code == 400 and "Recommencer" not in invalid.text
+        assert "invalid.example" not in invalid.text
+
+
+@pytest.mark.anyio
 async def test_cross_account_refs_and_draft_revisions(settings_env, monkeypatch):
     monkeypatch.setenv("MAIL_ENABLE_ACTIONS", "draft,send")
     monkeypatch.setenv("OAUTH_ALLOWED_EMAILS", f"{ACCOUNT},other@example.com")
