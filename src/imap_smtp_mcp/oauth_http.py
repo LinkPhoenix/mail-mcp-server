@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import hmac
-import html
 import json
 import re
 import secrets
 import time
 from collections import defaultdict, deque
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode
 
 import anyio
 from mcp.server.auth.provider import AccessToken
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 
+from .consent_page import consent_page, error_page, french
 from .imap_adapter import ImapAdapterError
 from .oauth import OAuthError, OAuthService, _validate_redirect_uri
 from .settings import Settings
@@ -136,13 +136,20 @@ class OAuthRoutes:
             return _failure(OAuthError("invalid_request", "Invalid registration body"))
 
     async def authorize(self, request: Request) -> Response:
+        action: str | None = None
+        fr = french("", request.headers.get("accept-language", ""))
+        browser = "text/html" in request.headers.get("accept", "").lower()
         try:
             raw = request.scope["query_string"]
             parameters = _values(raw.decode("ascii"))
+            fr = french(
+                parameters.get("ui_locales", ""), request.headers.get("accept-language", "")
+            )
             client = self.oauth.validate_authorize_request(parameters)
+            action = "/oauth/authorize?" + raw.decode("ascii")
             if request.method == "GET":
                 self.limit("consent", self._peer(request), 60)
-                return self._consent(raw, parameters, client.client_id)
+                return self._consent(raw, action, parameters, client.client_id, fr)
             form = _values((await request.body()).decode("ascii"))
             token = request.cookies.get(_COOKIE, "")
             given = form.get("csrf", "")
@@ -171,8 +178,12 @@ class OAuthRoutes:
             response = await self._approve(request, parameters, form)
             return self._clear(response)
         except OAuthError as exc:
+            if browser:
+                return error_page(exc.error, fr, action)
             return _failure(exc)
         except ValueError, TimeoutError, RecursionError:
+            if browser:
+                return error_page("invalid_request", fr, action)
             return _failure(OAuthError("invalid_request", "Invalid authorization request"))
 
     async def _approve(
@@ -225,47 +236,34 @@ class OAuthRoutes:
             self.settings.app.oauth.cookie_secret.encode(), nonce.encode(), "sha256"
         ).hex()
 
-    def _consent(self, raw: bytes, parameters: dict[str, str], client_id: str) -> Response:
+    def _consent(
+        self,
+        raw: bytes,
+        action: str,
+        parameters: dict[str, str],
+        client_id: str,
+        fr: bool,
+    ) -> Response:
         now = time.monotonic()
         self.one_time = {key: item for key, item in self.one_time.items() if item[1] > now}
         if len(self.one_time) >= _MAX_BUCKETS:
             raise OAuthError("temporarily_unavailable", "Try again later")
         token = secrets.token_urlsafe(32)
         self.one_time[self._csrf_key(token)] = (raw, now + 300)
-        destination = html.escape(parameters["redirect_uri"])
-        issuer = html.escape(self.settings.app.oauth.issuer)
-        target = html.escape(parameters["resource"])
-        action = "/oauth/authorize?" + html.escape(raw.decode("ascii"), quote=True)
-        scopes = " ".join(parameters["scope"].split())
-        smtp = ""
-        if "mail.send" in scopes.split():
-            smtp = '<p><label>Separate SMTP secret (optional) <input name="smtp_secret" type="password" maxlength="4096"></label></p>'
-        body = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Mail MCP authorization</title>
-<h1>Connect a mailbox</h1><p>Server {issuer}</p><p>Client registration {html.escape(client_id)}</p>
-<p>Callback {destination}</p><p>Resource {target}</p><p>Requested access {html.escape(scopes)}</p>
-<form method="post" action="{action}">
-<input type="hidden" name="csrf" value="{token}">
-<p><label>Mailbox address <input type="email" name="account" maxlength="254" autocomplete="username"></label></p>
-<p><label>IMAP app password or provider access token <input name="imap_secret" type="password" maxlength="4096" autocomplete="current-password"></label></p>
-{smtp}
-<button name="decision" value="allow">Authorize mailbox</button>
-<button name="decision" value="deny">Cancel</button></form></html>"""
-        response = HTMLResponse(
-            body,
-            headers={
-                "Content-Security-Policy": "default-src 'none'; form-action 'self' "
-                + self._callback_origin(parameters["redirect_uri"])
-                + "; frame-ancestors 'none'; base-uri 'none'",
-                "X-Frame-Options": "DENY",
-            },
+        response = consent_page(
+            action=action,
+            csrf=token,
+            client_id=client_id,
+            callback=parameters["redirect_uri"],
+            issuer=self.settings.app.oauth.issuer,
+            resource=parameters["resource"],
+            scopes=parameters["scope"],
+            imap_host=self.settings.app.imap.host,
+            xoauth2=self.settings.imap_xoauth2,
+            fr=fr,
         )
         response.set_cookie(_COOKIE, token, max_age=300, secure=True, httponly=True, samesite="lax")
         return response
-
-    @staticmethod
-    def _callback_origin(uri: str) -> str:
-        value = urlsplit(uri)
-        return f"{value.scheme}://{value.netloc}"
 
     @staticmethod
     def _clear(response: Response) -> Response:
