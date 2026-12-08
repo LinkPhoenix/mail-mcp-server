@@ -348,6 +348,7 @@ async def _grant(http, scope="mail.read mail.search", account=ACCOUNT):
         consent.status_code == 200
         and "frame-ancestors 'none'" in consent.headers["Content-Security-Policy"]
     )
+    assert consent.headers.get_list("Referrer-Policy") == ["strict-origin"]
     nonce = re.search(r'name="csrf" value="([^"]+)"', consent.text)[1]
     form = {"account": account, "imap_secret": "fixture-only", "csrf": nonce, "decision": "allow"}
     response = await http.post(
@@ -581,6 +582,13 @@ async def test_oauth_http_validation_failures_and_cancel(settings_env, monkeypat
         assert invalid.status_code == 400
         consent = await http.get("/oauth/authorize", params=params)
         nonce = re.search(r'name="csrf" value="([^"]+)"', consent.text)[1]
+        opaque = await http.post(
+            "/oauth/authorize",
+            params=params,
+            data={"csrf": nonce, "decision": "deny"},
+            headers={"origin": "null"},
+        )
+        assert opaque.status_code == 403
         bad = await http.post(
             "/oauth/authorize", params=params, data={"csrf": "wrong", "decision": "allow"}
         )
