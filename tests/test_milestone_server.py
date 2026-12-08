@@ -287,6 +287,8 @@ def test_mcp_initialize_uses_configured_app_display_name(server_env, monkeypatch
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_sets_csrf_cookie_and_hidden_field(http_server):
@@ -342,6 +344,8 @@ def test_authorize_get_derives_form_action_csp_from_registered_redirect_origin(s
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_rejects_unregistered_redirect_before_authorize_page_csp(server_env, monkeypatch):
@@ -367,6 +371,8 @@ def test_authorize_get_rejects_unregistered_redirect_before_authorize_page_csp(s
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_returns_slow_down_when_csrf_store_is_full(server_env, monkeypatch):
@@ -391,6 +397,8 @@ def test_authorize_get_returns_slow_down_when_csrf_store_is_full(server_env, mon
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_form_identifies_app_and_groups_credentials(http_server):
@@ -452,6 +460,8 @@ def test_authorize_form_uses_configured_app_metadata(server_env, monkeypatch):
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_get_sets_secure_cookie_for_https_public_url(server_env, monkeypatch):
@@ -475,6 +485,8 @@ def test_authorize_get_sets_secure_cookie_for_https_public_url(server_env, monke
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_form_suggests_sender_email_from_smtp_domain(server_env, monkeypatch):
@@ -503,6 +515,8 @@ def test_authorize_form_suggests_sender_email_from_smtp_domain(server_env, monke
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_post_requires_matching_csrf_cookie(http_server):
@@ -624,6 +638,8 @@ def test_authorize_post_rate_limit_blocks_before_credential_auth(server_env, mon
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_register_rate_limit_blocks_storage_before_second_client(server_env, monkeypatch):
@@ -647,6 +663,8 @@ def test_register_rate_limit_blocks_storage_before_second_client(server_env, mon
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_register_audit_logs_redirect_uris_for_allowlist_tuning(http_server):
@@ -710,6 +728,8 @@ def test_authorize_post_rejects_pre_body_csrf_before_credential_auth(server_env)
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_post_rejects_oversized_form_body_before_credential_auth(server_env):
@@ -747,6 +767,8 @@ def test_authorize_post_rejects_oversized_form_body_before_credential_auth(serve
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_authorize_post_rejects_invalid_content_length(http_server):
@@ -847,6 +869,8 @@ def test_readyz_reports_injected_startup_error(server_env):
     finally:
         server.shutdown()
         thread.join(timeout=5)
+        server.server_close()
+        server.oauth_service.store.close()
 
 
 def test_startup_fails_with_stable_message_when_audit_path_is_file(server_env, monkeypatch, tmp_path):

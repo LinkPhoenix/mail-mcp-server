@@ -422,6 +422,13 @@ async def test_mcp_http_read_only_and_uid_generation(settings_env):
             "get_thread",
         }
         assert all(tool["outputSchema"] and tool["annotations"]["readOnlyHint"] for tool in tools)
+        by_name = {tool["name"]: tool for tool in tools}
+        assert by_name["search_emails"]["_meta"]["securitySchemes"] == [
+            {"type": "oauth2", "scopes": ["mail.search"]},
+        ]
+        assert by_name["get_thread"]["_meta"]["securitySchemes"] == [
+            {"type": "oauth2", "scopes": ["mail.search", "mail.read"]},
+        ]
         assert (
             await http.post(
                 "/mcp",

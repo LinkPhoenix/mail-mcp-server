@@ -21,8 +21,9 @@ Python 3.14 is a maintained series with verified target wheels and container sup
 - The fork passed 375 tests in 20.33 seconds in an isolated Linux container. OAuth, its HTTP boundary and encrypted draft handling reached 91.41% aggregate statement coverage. Ruff, mypy and the blocking Bandit gate passed.
 - AMD64 and ARM64 images built and passed non-root, read-only filesystem, readiness and discovery smoke tests. ARM64 ran under the local emulator. Docker reported approximately 135 MB and 138 MB respectively.
 - The modern fixtures exercise OAuth consent and replay, scopes, account isolation, stale message references, concurrent draft claims and SMTP partial or uncertain outcomes. Local network fixtures exercise verified TLS, IMAP EXAMINE and BODY.PEEK, SMTP STARTTLS, Bcc and XOAUTH2. No live mailbox is used.
+- Gitleaks found no secrets in the tracked tree after replacing fixed sample credentials and request keys in tests with generated fixtures.
 - Local pip-audit found no known vulnerabilities in the locked runtime Python dependencies.
-- The initial Debian image scan flagged distro packages and vendored build tooling. The intermediate Alpine image still needed BusyBox, OpenSSL and SQLite updates. The updated Alpine AMD64 scan reported zero High or Critical advisories and zero secrets using Trivy 0.77.0. The dependency SBOM generated successfully as CycloneDX 1.6 with 30 components.
+- The initial Debian image scan flagged distro packages and vendored build tooling. The intermediate Alpine image still needed BusyBox, OpenSSL and SQLite updates. The updated Alpine AMD64 and ARM64 scans reported zero High or Critical advisories and zero secrets using Trivy 0.77.0. The dependency SBOM generated successfully as CycloneDX 1.6 with 30 components.
 - Bandit has a blocking Medium/High gate. Lower-severity findings such as literal OAuth protocol values are reviewed separately. GitHub CI also defines CodeQL, a Gitleaks source scan and a CycloneDX dependency SBOM. The release workflow requires an explicit repository switch, manual dispatch, successful checks and a release environment.
 
 ## Benchmark
