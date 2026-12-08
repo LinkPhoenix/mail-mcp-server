@@ -416,8 +416,10 @@ def test_authorize_form_identifies_app_and_groups_credentials(http_server):
     assert 'target="_blank" rel="noopener noreferrer"' in html
     assert "&lt;ChatGPT Connector&gt;" in html
     assert client_id in html
-    assert "https://chatgpt.com" in html
-    assert "https://chatgpt.com/connector/oauth/cb" in html
+    rendered_callback = re.search(r"<strong>Redirect URI</strong><span>([^<]+)</span>", html)
+    assert rendered_callback
+    callback = urlparse(rendered_callback[1])
+    assert (callback.scheme, callback.netloc, callback.path) == ("https", "chatgpt.com", "/connector/oauth/cb")
     assert "http://127.0.0.1:8000" in html
     assert "mail:read, mail:send, mail:write" in html
     assert 'class="info-box" role="note"' in html

@@ -66,7 +66,10 @@ def test_documentation_has_no_obvious_real_sensitive_values() -> None:
 def test_documentation_has_no_obvious_production_configuration() -> None:
     combined = "\n".join(_read(path) for path in _documentation_paths())
 
-    assert "mail-mcp.example.com" in combined
+    assert (
+        dict(_env_assignments(_read(ROOT / ".env.example")))["MAIL_HOSTNAME"]
+        == "mail-mcp.example.com"
+    )
     assert "test-mailbox@example.com" in combined
     assert not re.search(r"https://(?![^/\s]*example\.com)[^/\s]*\.(?:corp|internal)\b", combined)
     assert not re.search(

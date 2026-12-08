@@ -15,10 +15,13 @@ import statistics
 import tempfile
 import time
 from contextlib import contextmanager
+from importlib.metadata import version
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 from mcp_types.version import LATEST_HANDSHAKE_VERSION
+from starlette.applications import Starlette
 
 from imap_smtp_mcp.app import create_app
 from imap_smtp_mcp.oauth import OAuthService
@@ -39,12 +42,45 @@ class FixtureMailbox:
         return "OK", [b'(\\HasNoChildren) "/" "INBOX"']
 
 
-async def run(count: int) -> None:
+async def check_agents_sdk(app: Starlette, authorization: str) -> None:
+    from agents.mcp import MCPServerStreamableHttp
+
+    async with (
+        app.router.lifespan_context(app),
+        MCPServerStreamableHttp(
+            name="Mail MCP fixture",
+            params={
+                "url": f"{ISSUER}/mcp",
+                "headers": {"Authorization": authorization},
+                "httpx_client_factory": lambda **options: httpx2.AsyncClient(
+                    transport=httpx2.ASGITransport(app=app),
+                    base_url=ISSUER,
+                    **options,
+                ),
+            },
+        ) as server,
+    ):
+        tools = await server.list_tools()
+        assert "list_folders" in {tool.name for tool in tools}
+        result = await server.call_tool("list_folders", {})
+        assert result.structured_content == {
+            "folders": [{"name": "INBOX", "attributes": [r"\HasNoChildren"]}],
+            "truncated": False,
+        }
+    print(
+        json.dumps(
+            {"openai_agents": version("openai-agents"), "mcp": version("mcp"), "result": "pass"}
+        )
+    )
+
+
+async def run(count: int, agents_sdk_check: bool = False) -> None:
     logging.disable(logging.CRITICAL)
     with tempfile.TemporaryDirectory() as state:
         os.environ.update(
             {
                 "APP_DATA_DIR": state,
+                "MAIL_STATE_PATH": str(Path(state) / "fixture.sqlite3"),
                 "MCP_PUBLIC_BASE_URL": ISSUER,
                 "OAUTH_ALLOWED_REDIRECT_URIS": CALLBACK,
                 "OAUTH_ALLOWED_EMAILS": ACCOUNT,
@@ -101,6 +137,9 @@ async def run(count: int) -> None:
             "accept": "application/json, text/event-stream",
             "mcp-protocol-version": LATEST_HANDSHAKE_VERSION,
         }
+        if agents_sdk_check:
+            await check_agents_sdk(app, headers["authorization"])
+            return
         request = {
             "jsonrpc": "2.0",
             "id": 1,
@@ -139,10 +178,11 @@ async def run(count: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iterations", type=int, default=1000)
+    parser.add_argument("--agents-sdk-check", action="store_true")
     args = parser.parse_args()
     if args.iterations < 20:
         parser.error("Use at least 20 iterations")
-    asyncio.run(run(args.iterations))
+    asyncio.run(run(args.iterations, agents_sdk_check=args.agents_sdk_check))
 
 
 if __name__ == "__main__":

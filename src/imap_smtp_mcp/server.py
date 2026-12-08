@@ -910,6 +910,7 @@ def build_server(config: AppConfig | None = None) -> MCPHTTPServer:
         if cfg.server.tls_cert_file is None or cfg.server.tls_key_file is None:
             raise StartupError("MCP_INTERNAL_HTTPS requires MCP_TLS_CERT_FILE and MCP_TLS_KEY_FILE")
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(certfile=cfg.server.tls_cert_file, keyfile=cfg.server.tls_key_file)
         server.socket = context.wrap_socket(server.socket, server_side=True)
     return server

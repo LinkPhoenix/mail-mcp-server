@@ -22,3 +22,17 @@ jobs:
           languages: python
           build-mode: none
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+
+        with:
+          output: artifacts/codeql
+      - name: Reject high and critical CodeQL findings
+        run: |
+          jq -s -e '
+            [ .[].runs[] |
+              ((.tool.driver.rules // []) + [(.tool.extensions // [])[] | (.rules // [])[]]) as $rules |
+              (.results // [])[] | .ruleId as $id |
+              $rules[] | select(.id == $id) |
+              (.properties["security-severity"] // "0" | tonumber) |
+              select(. >= 7)
+            ] | length == 0
+          ' artifacts/codeql/*.sarif

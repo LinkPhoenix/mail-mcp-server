@@ -40,7 +40,7 @@ Uid = Annotated[int, Field(ge=1, le=4294967295, strict=True)]
 Folder = Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$")]
 PageSize = Annotated[int, Field(ge=1, le=50, strict=True)]
 _UID = re.compile(rb"\bUID ([1-9][0-9]*)\b", re.IGNORECASE)
-_LIST = re.compile(rb'^\(([^)]*)\) (?:"(?:\\.|[^"])*"|NIL) (.+)$')
+_LIST = re.compile(rb'^\(([^)]*)\) (?:"(?:\\.|[^"\\])*"|NIL) (.+)$')
 _MSG_ID = re.compile(r"<[^<>\s]+>")
 _WINDOW_SIZE = 4096
 _MAX_WINDOWS = 8

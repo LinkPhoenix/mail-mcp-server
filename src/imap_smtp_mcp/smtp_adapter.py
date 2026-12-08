@@ -59,6 +59,7 @@ class SmtpAdapter:
 
     def create_ssl_context(self) -> ssl.SSLContext:
         context = self._ssl_factory()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = True
         context.verify_mode = ssl.CERT_REQUIRED
         if self._config.imap_tls_ca_bundle_path:
