@@ -1,0 +1,53 @@
+name: Publish approved release
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && vars.MAIL_MCP_RELEASE_ENABLED == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  analyze:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && vars.MAIL_MCP_RELEASE_ENABLED == 'true'
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+
+  publish:
+    needs: [validate, analyze]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          python3 -c 'import os, tomllib; assert "v"+tomllib.load(open("pyproject.toml","rb"))["project"]["version"] == os.environ["REF_NAME"]'
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Publish image, provenance, SBOM and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 --sbom=true --provenance=mode=max \
+            --tag "$image:$REF_NAME" --metadata-file "$RUNNER_TEMP/mail-image.json" --push .
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/mail-image.json")
+          cosign sign --yes "$image@$digest"
+          gh release create "$REF_NAME" --verify-tag --generate-notes --draft

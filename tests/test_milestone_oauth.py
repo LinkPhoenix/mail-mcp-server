@@ -43,13 +43,19 @@ def oauth_env(monkeypatch, tmp_path):
         monkeypatch.setenv(key, value)
 
 
-def _service(config):
-    return OAuthService(config, imap_verifier=lambda username, password: None)
+@pytest.fixture
+def oauth_service(request):
+    def make(config):
+        service = OAuthService(config, imap_verifier=lambda username, password: None)
+        request.addfinalizer(service.store.close)
+        return service
+
+    return make
 
 
-def test_oauth_metadata_and_dcr(oauth_env):
+def test_oauth_metadata_and_dcr(oauth_env, oauth_service):
     config = load_config()
-    service = _service(config)
+    service = oauth_service(config)
 
     protected = service.protected_resource_metadata()
     assert protected["resource"] == "https://mcp.example.com"
@@ -121,12 +127,12 @@ def test_oauth_store_serializes_concurrent_access(oauth_env):
     assert errors == []
 
 
-def test_oauth_metadata_includes_configured_disclosure_links(oauth_env, monkeypatch):
+def test_oauth_metadata_includes_configured_disclosure_links(oauth_env, monkeypatch, oauth_service):
     monkeypatch.setenv("MCP_APP_DISPLAY_NAME", "Team Email")
     monkeypatch.setenv("MCP_APP_WEBSITE_URL", "https://mail.example.com")
     monkeypatch.setenv("MCP_APP_PRIVACY_POLICY_URL", "https://mail.example.com/privacy")
     monkeypatch.setenv("MCP_APP_TERMS_OF_SERVICE_URL", "https://mail.example.com/terms")
-    service = _service(load_config())
+    service = oauth_service(load_config())
 
     protected = service.protected_resource_metadata()
     assert protected["resource_name"] == "Team Email"
@@ -142,8 +148,8 @@ def test_oauth_metadata_includes_configured_disclosure_links(oauth_env, monkeypa
     assert "" not in metadata.values()
 
 
-def test_dcr_rejects_non_https_redirect(oauth_env):
-    service = _service(load_config())
+def test_dcr_rejects_non_https_redirect(oauth_env, oauth_service):
+    service = oauth_service(load_config())
     with pytest.raises(OAuthError, match="absolute https URLs"):
         service.register_client({"redirect_uris": ["http://chatgpt.test/cb"]})
 
@@ -159,30 +165,30 @@ def test_dcr_rejects_non_https_redirect(oauth_env):
         ("https://chatgpt.com\\connector\\oauth\\cb", "backslashes"),
     ],
 )
-def test_dcr_rejects_malformed_or_unlisted_redirects(oauth_env, uri, message):
-    service = _service(load_config())
+def test_dcr_rejects_malformed_or_unlisted_redirects(oauth_env, uri, message, oauth_service):
+    service = oauth_service(load_config())
     with pytest.raises(OAuthError, match=message):
         service.register_client({"redirect_uris": [uri]})
 
 
-def test_dcr_requires_redirect_allowlist(oauth_env, monkeypatch):
+def test_dcr_requires_redirect_allowlist(oauth_env, monkeypatch, oauth_service):
     monkeypatch.delenv("OAUTH_ALLOWED_REDIRECT_URI_PATTERNS")
-    service = _service(load_config())
+    service = oauth_service(load_config())
     with pytest.raises(OAuthError, match="allowlist"):
         service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
 
 
-def test_dcr_bounds_client_name_and_redirects(oauth_env):
-    service = _service(load_config())
+def test_dcr_bounds_client_name_and_redirects(oauth_env, oauth_service):
+    service = oauth_service(load_config())
     with pytest.raises(OAuthError, match="client_name must be at most"):
         service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"], "client_name": "A" * 129})
     with pytest.raises(OAuthError, match="at most 5"):
         service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"] * 6})
 
 
-def test_authorization_code_and_token_flow_preserves_separate_credentials(oauth_env):
+def test_authorization_code_and_token_flow_preserves_separate_credentials(oauth_env, oauth_service):
     config = load_config()
-    service = _service(config)
+    service = oauth_service(config)
     client = service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
     verifier = "verifier-value"
     query = {
@@ -231,8 +237,8 @@ def test_authorization_code_and_token_flow_preserves_separate_credentials(oauth_
     assert credentials.sender_email == "alice@example.com"
 
 
-def test_authorize_requires_sender_identity(oauth_env):
-    service = _service(load_config())
+def test_authorize_requires_sender_identity(oauth_env, oauth_service):
+    service = oauth_service(load_config())
     client = service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
     query = {
         "response_type": "code",
@@ -266,9 +272,9 @@ def test_authorize_requires_sender_identity(oauth_env):
         )
 
 
-def test_oauth_state_survives_service_restart(oauth_env):
+def test_oauth_state_survives_service_restart(oauth_env, oauth_service):
     config = load_config()
-    service = _service(config)
+    service = oauth_service(config)
     client = service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
     verifier = "restart-verifier"
     query = {
@@ -291,7 +297,7 @@ def test_oauth_state_survives_service_restart(oauth_env):
     )
     code = redirect.split("code=", 1)[1].split("&", 1)[0]
 
-    restarted = _service(config)
+    restarted = oauth_service(config)
     token_response = restarted.exchange_code(
         {
             "grant_type": "authorization_code",
@@ -307,9 +313,9 @@ def test_oauth_state_survives_service_restart(oauth_env):
     assert credentials.sender_email == "alice@example.com"
 
 
-def test_refresh_token_rotation_and_storage_redaction(oauth_env):
+def test_refresh_token_rotation_and_storage_redaction(oauth_env, oauth_service):
     config = load_config()
-    service = _service(config)
+    service = oauth_service(config)
     client = service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
     verifier = "refresh-verifier"
     query = {
@@ -354,8 +360,8 @@ def test_refresh_token_rotation_and_storage_redaction(oauth_env):
     assert refresh_token not in db_text
 
 
-def test_token_exchange_rejects_wrong_pkce_and_reuse(oauth_env):
-    service = _service(load_config())
+def test_token_exchange_rejects_wrong_pkce_and_reuse(oauth_env, oauth_service):
+    service = oauth_service(load_config())
     client = service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
     query = {
         "response_type": "code",
@@ -394,8 +400,8 @@ def test_token_exchange_rejects_wrong_pkce_and_reuse(oauth_env):
         service.authenticate_bearer(f"Bearer {token_response['access_token']}", required_scopes=("mail:read",))
 
 
-def test_token_exchange_rejects_non_ascii_pkce(oauth_env):
-    service = _service(load_config())
+def test_token_exchange_rejects_non_ascii_pkce(oauth_env, oauth_service):
+    service = oauth_service(load_config())
     client = service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
     query = {
         "response_type": "code",
@@ -429,9 +435,9 @@ def test_token_exchange_rejects_non_ascii_pkce(oauth_env):
         )
 
 
-def test_expired_token_and_missing_scope_rejected(oauth_env):
+def test_expired_token_and_missing_scope_rejected(oauth_env, oauth_service):
     config = load_config()
-    service = _service(config)
+    service = oauth_service(config)
     token = service.signer.issue(
         claims=TokenClaims(
             issuer=config.oauth.issuer,
@@ -446,9 +452,9 @@ def test_expired_token_and_missing_scope_rejected(oauth_env):
         service.authenticate_bearer(f"Bearer {token}", required_scopes=("mail:read",))
 
 
-def test_bearer_token_subject_must_match_session(oauth_env):
+def test_bearer_token_subject_must_match_session(oauth_env, oauth_service):
     config = load_config()
-    service = _service(config)
+    service = oauth_service(config)
     encrypted = service.vault.encrypt(
         MailCredentials(
             imap_username="real-user",
@@ -547,8 +553,8 @@ def test_internal_https_requires_cert_and_key(oauth_env, monkeypatch):
         load_config()
 
 
-def test_token_payload_does_not_contain_passwords(oauth_env):
-    service = _service(load_config())
+def test_token_payload_does_not_contain_passwords(oauth_env, oauth_service):
+    service = oauth_service(load_config())
     vault = CredentialVault(service.config.oauth.encryption_key)
     encrypted = vault.encrypt(
         MailCredentials(

@@ -3,17 +3,21 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _documentation_paths() -> list[Path]:
+    current = [
+        path
+        for path in (ROOT / "docs").rglob("*.md")
+        if "legacy" not in path.relative_to(ROOT).parts
+    ]
     return [
         ROOT / "AGENTS.md",
         ROOT / "README.md",
         ROOT / "INTEGRATIONS.md",
-        ROOT / "env.example",
-        *sorted((ROOT / "docs").glob("*.md")),
+        ROOT / ".env.example",
+        *current,
     ]
 
 
@@ -22,67 +26,27 @@ def _read(path: Path) -> str:
 
 
 def test_configuration_reference_covers_environment_variables() -> None:
-    config = _read(ROOT / "docs/configuration.md")
-    env_example = _read(ROOT / "env.example")
-
-    env_names = []
-    for line in env_example.splitlines():
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        env_names.append(line.split("=", 1)[0])
-    env_names.extend(["MCP_ALLOW_INSECURE_PUBLIC_URL", "OAUTH_USERNAME_CLAIM"])
-
-    for name in env_names:
+    config = _read(ROOT / "docs/CONFIGURATION.md")
+    names = re.findall(r"^([A-Z][A-Z_]+)=", _read(ROOT / ".env.example"), re.M)
+    assert names
+    for name in names:
         assert name in config
 
-    assert "MCP_COMPAT_TEST_EMAIL" in config
-    assert "MCP_COMPAT_USE_EXISTING_SERVER" in config
-    assert "not by the production server" in config
+
+def test_documentation_links_resolve():
+    for path in _documentation_paths():
+        for link in re.findall(r"\]\(([^ )]+)\)", _read(path)):
+            if "://" in link or link.startswith("#"):
+                continue
+            assert (path.parent / link.split("#", 1)[0]).exists(), (path, link)
 
 
-def test_documentation_links_are_current_and_not_redundant() -> None:
-    readme = _read(ROOT / "README.md")
-    deployment = _read(ROOT / "docs/deployment.md")
-    config = _read(ROOT / "docs/configuration.md")
-
-    assert (ROOT / "INTEGRATIONS.md").exists()
-    assert "INTEGRATIONS.md" in readme
-    assert "Integration Guide](../INTEGRATIONS.md)" in deployment
-    assert "Integration Guide](../INTEGRATIONS.md)" in config
-    assert "### Quirk with ChatGPT" not in readme
-    assert "https://chatgpt\\.com/connector/oauth/cb" not in "\n".join(
-        _read(path) for path in _documentation_paths()
-    )
-    assert not (ROOT / "IMPLEMENTATION_PLAN.md").exists()
-    assert not (ROOT / "docs/milestone4.md").exists()
-    assert not (ROOT / "docs/milestone6.md").exists()
-
-
-def test_deployment_docs_capture_architecture_design_choices() -> None:
-    deployment = _read(ROOT / "docs/deployment.md")
-
-    assert "captured outbound sender email must be accepted by the configured SMTP backend" in deployment
-    assert "deliberate low-dependency design choice" in deployment
-    assert "serializes in-process SQLite access with a narrow lock" in deployment
-
-
-def test_integration_guide_tracks_supported_and_untested_clients() -> None:
-    integrations = _read(ROOT / "INTEGRATIONS.md")
-
-    assert "ChatGPT is the primary tested integration target" in integrations
-    for client in ("Claude", "Mistral Le Chat", "Perplexity", "Other MCP Clients"):
-        assert f"## {client}" in integrations
-    assert (
-        "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS=^https://chatgpt\\.com/connector/oauth/[A-Za-z0-9_-]+$"
-        in integrations
-    )
-
-
-def test_docs_use_current_app_name_consistently() -> None:
-    for path in [ROOT / "README.md", ROOT / "INTEGRATIONS.md", *sorted((ROOT / "docs").glob("*.md"))]:
-        text = _read(path)
-        assert "Personal Email Connector" in text
-        assert "Personal IMAP/SMTP Mail Connector" not in text
+def test_dots_verification_and_deprecated_endpoint_are_explicit():
+    dots = _read(ROOT / "docs/integrations/CHATGPT-DOTS.md")
+    assert "has not been verified" in dots
+    compatibility = _read(ROOT / "docs/COMPATIBILITY.md")
+    assert "/sse" in compatibility and "410" in compatibility
+    assert "Unverified" in compatibility
 
 
 def test_documentation_has_no_obvious_real_sensitive_values() -> None:
@@ -105,7 +69,9 @@ def test_documentation_has_no_obvious_production_configuration() -> None:
     assert "mail-mcp.example.com" in combined
     assert "test-mailbox@example.com" in combined
     assert not re.search(r"https://(?![^/\s]*example\.com)[^/\s]*\.(?:corp|internal)\b", combined)
-    assert not re.search(r"\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b", combined)
+    assert not re.search(
+        r"\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b", combined
+    )
 
 
 def _env_assignments(text: str) -> list[tuple[str, str]]:

@@ -1,61 +1,29 @@
-# Personal Email Connector
+# Mail MCP Server
 
-<img src="imap-smtp-mcp.png" alt="Personal Email Connector logo" width="25%" align="right">
+Self-hosted IMAP and SMTP tools for MCP clients. OAuth-protected Streamable HTTP runs at `/mcp`, with read-only tools enabled by default. GMX is the default endpoint preset. Mail remains with the provider. SQLite holds authorization state, encrypted mailbox credentials and optional outbound drafts.
 
-[![CI](https://github.com/mrworf/imap-smtp-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mrworf/imap-smtp-mcp/actions/workflows/ci.yml)
-[![Docker image](https://img.shields.io/badge/GHCR-imap--smtp--mcp-2ea44f?logo=github)](https://github.com/mrworf/imap-smtp-mcp/pkgs/container/imap-smtp-mcp)
+This fork preserves the history, artwork, attribution and GPL-3.0-or-later license of [Henric Andersson's Personal Email Connector](https://github.com/mrworf/imap-smtp-mcp). See [LICENSE](LICENSE) and [CHANGELOG](CHANGELOG.md).
 
-`imap-smtp-mcp` advertises itself as Personal Email Connector, a self-hosted MCP server that lets compatible remote MCP clients use a regular IMAP and SMTP account. It exposes an HTTP MCP endpoint, handles OAuth authorization, verifies users through IMAP login, and stores mailbox credentials encrypted in a local SQLite-backed OAuth store.
+## Installation rapide en français
 
-The intended production shape is a Docker container behind a public HTTPS reverse proxy. Remote MCP clients see only the public `/sse` endpoint and the OAuth metadata endpoints; IMAP and SMTP credentials are entered during OAuth authorization and are never supplied as tool arguments.
+1. Préparez un nom d’hôte HTTPS et un réseau Docker externe pour Traefik. Utilisez les paramètres de `.env.example` dans un fichier local nommé `mail-mcp.env`. Renseignez `MAIL_HOSTNAME`, votre adresse GMX et l’URL exacte de retour affichée par votre client MCP. Gardez `MAIL_ENABLE_ACTIONS` vide.
+2. Sur votre machine de déploiement, générez trois clés distinctes et donnez au compte du conteneur le droit de les lire.
 
-## What It Provides
+   ```bash
+   python3 scripts/init_secrets.py secrets
+   sudo chown 10001:10001 secrets/{signing_key,cookie_key,fernet_key}
+   docker compose --env-file mail-mcp.env -f compose.yaml -f compose.traefik.yaml config --quiet
+   docker compose --env-file mail-mcp.env -f compose.yaml -f compose.traefik.yaml up -d --build
+   ```
 
-- ChatGPT-compatible remote MCP over Streamable HTTP-style JSON-RPC at `/sse`.
-- Built-in OAuth authorization-code + PKCE flow with Dynamic Client Registration.
-- Separate IMAP and SMTP credentials per OAuth session.
-- ChatGPT-friendly mail aliases for common search, recent-mail, and send-mail requests.
-- SQLite persistence for OAuth clients, sessions, authorization codes, and refresh tokens.
-- Encrypted credential storage and audit logging with secret redaction.
-- IMAP folder lifecycle tools for creating, renaming, and deleting folders, guarded by write scopes and disabled-by-default action flags.
-- Docker deployment with healthchecks and reverse-proxy support.
+3. Activez IMAP chez GMX et créez un mot de passe d’application. Depuis votre client MCP, ouvrez la connexion OAuth et saisissez le mot de passe d’application dans le formulaire HTTPS de votre serveur. Voir [GMX](docs/providers/GMX.md).
+4. Utilisez `https://mail-mcp.example.com/mcp` en remplaçant le domaine d’exemple. Dans un espace ChatGPT autorisé, ouvrez Plugins. Vérifiez séparément si votre Dot propose cette connexion. Voir [ChatGPT](docs/integrations/CHATGPT.md) et [ChatGPT Dots](docs/integrations/CHATGPT-DOTS.md).
 
 ## Documentation
 
-- [Deployment guide](docs/deployment.md): Docker, reverse proxy, direct HTTPS, OAuth secrets, and runtime setup.
-- [Integration guide](INTEGRATIONS.md): ChatGPT setup, routing quirks, and untested notes for Claude, Mistral, Perplexity, and other MCP clients.
-- [Configuration reference](docs/configuration.md): complete environment-variable reference for server and test-suite settings.
-- [Example prompts](docs/example_prompts.md): safe prompts for common mail actions and full-capability smoke testing.
-- [Local shell debugging](docs/local_debug.md): non-production helper for running without Docker, including reverse-proxy and standalone HTTPS modes.
-- [Manual MCP compatibility suite](docs/manual_mcp_compat_suite.md): destructive end-to-end mailbox test flow.
-- [Security operations](docs/security_operations.md): secrets, audit logs, OAuth cookies, and operational security notes.
-
-## Container Image
-
-Images are published to GitHub Container Registry:
-
-```text
-ghcr.io/mrworf/imap-smtp-mcp
-```
-
-Package page: [github.com/mrworf/imap-smtp-mcp/pkgs/container/imap-smtp-mcp](https://github.com/mrworf/imap-smtp-mcp/pkgs/container/imap-smtp-mcp)
-
-The CI workflow runs lint, type checks, and tests first. The Docker image job runs only after those quality gates pass, and only for Docker/runtime-relevant changes merged to `main`.
-
-## Local Debugging
-
-For quick debugging outside Docker:
-
-```bash
-.venv/bin/python scripts/run_debug_server.py \
-  --mode reverse-proxy \
-  --host 127.0.0.1 \
-  --port 8000 \
-  --public-base-url https://mail-mcp.example.com
-```
-
-The shell helper is not a production launcher. It creates local runtime directories and may generate debug-only secrets or self-signed certificates. See [local shell debugging](docs/local_debug.md) before exposing it on a LAN/VPN interface.
-
-## License
-
-This project is licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later). See [LICENSE](LICENSE).
+- [Configuration et presets](docs/CONFIGURATION.md)
+- [Deployment, monitoring and recovery](docs/DEPLOYMENT.md), [Portainer](docs/deployment/PORTAINER.md)
+- [Client compatibility](docs/COMPATIBILITY.md), [integration index](INTEGRATIONS.md)
+- [Architecture and permissions](docs/ARCHITECTURE.md), [security](docs/SECURITY.md), [threat model](docs/THREAT-MODEL.md)
+- [Upstream audit](docs/AUDIT.md), [roadmap](docs/ROADMAP.md), [verification](docs/VERIFICATION.md)
+- [Migration from /sse](docs/MIGRATION.md), [troubleshooting](docs/TROUBLESHOOTING.md), [contributing](CONTRIBUTING.md)

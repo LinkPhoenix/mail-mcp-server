@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-
 SECRET_KEYS = {"OAUTH_SIGNING_KEY", "OAUTH_COOKIE_SECRET", "OAUTH_ENCRYPTION_KEY"}
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = REPO_ROOT / "src"
@@ -47,7 +46,9 @@ class DebugConfig:
 
 
 def parse_args(argv: Sequence[str] | None = None) -> DebugConfig:
-    parser = argparse.ArgumentParser(description="Run the IMAP/SMTP MCP server locally for debugging.")
+    parser = argparse.ArgumentParser(
+        description="Run the IMAP/SMTP MCP server locally for debugging."
+    )
     parser.add_argument("--mode", choices=("reverse-proxy", "https"), default="reverse-proxy")
     parser.add_argument("--host", default=os.getenv("MCP_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("MCP_PORT", "8000")))
@@ -59,7 +60,9 @@ def parse_args(argv: Sequence[str] | None = None) -> DebugConfig:
     parser.add_argument("--print-env", action="store_true")
     args = parser.parse_args(argv)
 
-    public_base_url = args.public_base_url or _default_public_base_url(args.mode, args.host, args.port)
+    public_base_url = args.public_base_url or _default_public_base_url(
+        args.mode, args.host, args.port
+    )
     return DebugConfig(
         mode=args.mode,
         host=args.host,
@@ -92,7 +95,9 @@ def build_env(config: DebugConfig, base_env: dict[str, str] | None = None) -> di
             "OAUTH_DEV_INSECURE_SECRETS": env.get("OAUTH_DEV_INSECURE_SECRETS", "true"),
             "OAUTH_ISSUER": config.public_base_url,
             "OAUTH_AUDIENCE": config.public_base_url,
-            "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": env.get("OAUTH_ALLOWED_REDIRECT_URI_PATTERNS", r"https://chatgpt\.com/connector/oauth/.*"),
+            "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": env.get(
+                "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS", r"https://chatgpt\.com/connector/oauth/.*"
+            ),
             "APP_DATA_DIR": str(data_dir),
             "AUDIT_LOG_DIR": str(audit_dir),
             "OAUTH_STORE_PATH": str(data_dir / "oauth.sqlite3"),
@@ -176,7 +181,9 @@ def _resolve_tls_files(config: DebugConfig, tls_dir: Path) -> tuple[Path, Path]:
         raise RuntimeError("HTTPS mode requires both --cert-file and --key-file to exist")
     openssl = shutil.which("openssl")
     if not openssl:
-        raise RuntimeError("HTTPS mode requires existing cert/key files or openssl to generate a debug self-signed certificate")
+        raise RuntimeError(
+            "HTTPS mode requires existing cert/key files or openssl to generate a debug self-signed certificate"
+        )
     subprocess.run(
         [
             openssl,

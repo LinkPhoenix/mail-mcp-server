@@ -9,3 +9,10 @@
 7. Run isolated regression, protocol and concurrency tests. Record scan, performance and compatibility evidence and open a draft PR for the fork.
 
 Acceptance evidence belongs in [verification](VERIFICATION.md) and [compatibility](COMPATIBILITY.md). Live provider and hosted-client certification requires an authorized test mailbox and the target account's entitlements.
+
+## Follow-up candidates
+
+- Validate GMX and hosted ChatGPT with a dedicated mailbox, then check whether the target Dot can attach the private plugin.
+- Add provider-side OAuth enrollment and renewal behind per-provider application registration.
+- Evaluate allowlisted CIMD, retention controls for completed drafts and attachment part streaming for very large messages.
+- Evaluate a reviewed operator-only workflow for permanent actions. Keep unattended deletion disabled.

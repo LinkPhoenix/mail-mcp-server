@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!LICENSE
+!pyproject.toml
+!uv.lock
+!.python-version
+!src/
+!src/**
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/

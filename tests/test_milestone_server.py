@@ -78,9 +78,13 @@ def http_server(server_env):
     thread.start()
     host, port = server.server_address
     base_url = f"http://{host}:{port}"
-    yield base_url, server
-    server.shutdown()
-    thread.join(timeout=5)
+    try:
+        yield base_url, server
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+        oauth.store.close()
 
 
 def _request(method: str, url: str, payload: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], str]:
@@ -764,8 +768,13 @@ def test_authorize_post_rejects_invalid_content_length(http_server):
 
 def test_json_body_limits_for_register_and_mcp(http_server):
     base_url, _ = http_server
-    oversized = "{" + f'"x":"{"a" * MAX_JSON_BODY_BYTES}"' + "}"
-    status, _, raw = _raw("POST", f"{base_url}/oauth/register", oversized, headers={"Content-Type": "application/json", "Content-Length": str(len(oversized))})
+    # The legacy server rejects the announced length before reading any body.
+    status, _, raw = _raw(
+        "POST",
+        f"{base_url}/oauth/register",
+        "",
+        headers={"Content-Type": "application/json", "Content-Length": str(MAX_JSON_BODY_BYTES + 1)},
+    )
     assert status == 413
     assert f"Request body exceeds {MAX_JSON_BODY_BYTES} bytes" in raw
 
@@ -877,3 +886,4 @@ def test_internal_https_wraps_socket(server_env, monkeypatch, tmp_path):
         assert seen["wrapped"] is True
     finally:
         server.server_close()
+        server.oauth_service.store.close()

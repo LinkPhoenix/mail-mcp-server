@@ -6,7 +6,7 @@ Reviewed December 8, 2026 at `3551efdc4fe2b26d9fad8b02b6c271e8fb8e3c29`. Scope i
 
 The threaded standard-library HTTP server multiplexes JSON-RPC, OAuth, HTML consent and audit events. The adapter and service modules already separate SMTP, IMAP and capability checks. OAuth uses a single SQLite connection under an RLock, HMAC-signed access tokens and Fernet credential encryption. Mail sessions are opened per operation. The only declared runtime dependency is cryptography (minimum 42). Tooling uses Python 3.12, Pytest (minimum 8.2), Ruff (minimum 0.5) and mypy (minimum 1.10). There was no dependency lock or SBOM.
 
-The existing test suite covers milestone behavior through mocks and local HTTP, including OAuth, permissions, MIME and packaging. The manual compatibility suite requires a separate mailbox and was excluded from the baseline. Upstream PRs #1–20 cover milestones, Docker publishing, tool schemas, licensing and security reviews. Open issue [#21](https://github.com/mrworf/imap-smtp-mcp/issues/21) requests explicit mailbox identity allowlisting.
+The existing test suite covers milestone behavior through mocks and local HTTP, including OAuth, permissions, MIME and packaging. The isolated baseline passed all 339 tests in 16.82 seconds on Linux, CPython 3.12.16 and the resolved dependency floors listed in [verification](VERIFICATION.md). The manual compatibility suite requires a separate mailbox and was excluded from the baseline. Upstream PRs #1–20 cover milestones, Docker publishing, tool schemas, licensing and security reviews. Open issue [#21](https://github.com/mrworf/imap-smtp-mcp/issues/21) requests explicit mailbox identity allowlisting.
 
 ## Findings and modernization priorities
 
