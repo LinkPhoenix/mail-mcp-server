@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+from typing import Any, cast
+
 from .capabilities import CapabilityError, ensure_action_enabled
 from .config import AppConfig
-from .errors import BackendUnavailableError, InvalidInputError, NotFoundError, PermissionDisabledError
-from .imap_adapter import ImapAdapter, ImapAdapterError, encode_mailbox_name
+from .errors import (
+    BackendUnavailableError,
+    InvalidInputError,
+    NotFoundError,
+    PermissionDisabledError,
+)
+from .imap_adapter import ImapAdapter, ImapAdapterError, ImapClient, encode_mailbox_name
 from .validation import validate_single_message_uid
 
 
@@ -27,21 +34,21 @@ class WriteMailboxService:
             raise InvalidInputError(f"{name} must not be empty")
         return out
 
-    def _select_folder(self, client, folder: str) -> None:
+    def _select_folder(self, client: ImapClient, folder: str) -> None:
         status, _ = client.select(encode_mailbox_name(folder))
         if status != "OK":
             raise NotFoundError(f"Folder not found: {folder}")
 
-    def _ensure_uid_exists(self, client, uid: str) -> None:
+    def _ensure_uid_exists(self, client: ImapClient, uid: str) -> None:
         status, data = client.uid("fetch", uid, "(UID)")
         if status != "OK" or not data or data[0] is None:
             raise NotFoundError(f"Email not found: {uid}")
 
-    def _ensure_folder_exists(self, client, folder: str) -> None:
+    def _ensure_folder_exists(self, client: ImapClient, folder: str) -> None:
         if folder not in self._imap_adapter.list_folders(client):
             raise NotFoundError(f"Folder not found: {folder}")
 
-    def _ensure_folder_absent(self, client, folder: str) -> None:
+    def _ensure_folder_absent(self, client: ImapClient, folder: str) -> None:
         if folder in self._imap_adapter.list_folders(client):
             raise InvalidInputError(f"Folder already exists: {folder}")
 
@@ -56,7 +63,9 @@ class WriteMailboxService:
         except ImapAdapterError as exc:
             raise BackendUnavailableError("IMAP backend unavailable") from exc
 
-    def rename_folder(self, username: str, password: str, source_folder: str, target_folder: str) -> None:
+    def rename_folder(
+        self, username: str, password: str, source_folder: str, target_folder: str
+    ) -> None:
         self._enforce_action("rename_folder")
         src = self._validate_single_line("source_folder", source_folder)
         dst = self._validate_single_line("target_folder", target_folder)
@@ -82,7 +91,9 @@ class WriteMailboxService:
         except ImapAdapterError as exc:
             raise BackendUnavailableError("IMAP backend unavailable") from exc
 
-    def mark_read_state(self, username: str, password: str, folder: str, uid: str, is_read: bool) -> None:
+    def mark_read_state(
+        self, username: str, password: str, folder: str, uid: str, is_read: bool
+    ) -> None:
         self._enforce_action("mark_read_state")
         folder_name = self._validate_single_line("folder", folder)
         uid_value = validate_single_message_uid("uid", uid)
@@ -97,15 +108,28 @@ class WriteMailboxService:
         except ImapAdapterError as exc:
             raise BackendUnavailableError("IMAP backend unavailable") from exc
 
-    def move_email(self, username: str, password: str, source_folder: str, target_folder: str, uid: str) -> None:
+    def move_email(
+        self, username: str, password: str, source_folder: str, target_folder: str, uid: str
+    ) -> None:
         self._enforce_action("move_email")
         self._copy_or_move(username, password, source_folder, target_folder, uid, is_move=True)
 
-    def copy_email(self, username: str, password: str, source_folder: str, target_folder: str, uid: str) -> None:
+    def copy_email(
+        self, username: str, password: str, source_folder: str, target_folder: str, uid: str
+    ) -> None:
         self._enforce_action("copy_email")
         self._copy_or_move(username, password, source_folder, target_folder, uid, is_move=False)
 
-    def _copy_or_move(self, username: str, password: str, source_folder: str, target_folder: str, uid: str, *, is_move: bool) -> None:
+    def _copy_or_move(
+        self,
+        username: str,
+        password: str,
+        source_folder: str,
+        target_folder: str,
+        uid: str,
+        *,
+        is_move: bool,
+    ) -> None:
         src = self._validate_single_line("source_folder", source_folder)
         dst = self._validate_single_line("target_folder", target_folder)
         uid_value = validate_single_message_uid("uid", uid)
@@ -146,14 +170,16 @@ class WriteMailboxService:
 
     def move_to_trash(self, username: str, password: str, source_folder: str, uid: str) -> None:
         self._enforce_action("move_to_trash")
-        self._copy_or_move(username, password, source_folder, self._config.trash_folder, uid, is_move=True)
+        self._copy_or_move(
+            username, password, source_folder, self._config.trash_folder, uid, is_move=True
+        )
 
     def empty_trash(self, username: str, password: str) -> None:
         self._enforce_action("empty_trash")
         try:
             with self._imap_adapter.session(username, password) as client:
                 self._select_folder(client, self._config.trash_folder)
-                status, data = client.uid("search", None, "ALL")
+                status, data = client.uid("search", cast(Any, None), "ALL")
                 if status != "OK":
                     raise BackendUnavailableError("Failed to list trash emails")
                 ids = data[0].decode("utf-8").split() if data and data[0] else []

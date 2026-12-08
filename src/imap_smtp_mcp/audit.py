@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-
 REDACTED = "[REDACTED]"
 SYSTEM_LOG = "system"
 SECRET_FIELD_MARKERS = ("PASSWORD", "TOKEN", "SECRET", "KEY", "AUTHORIZATION", "AUTH_HEADER")
@@ -34,7 +33,14 @@ class AuditEvent:
 
 
 class AuditLogger:
-    def __init__(self, log_dir: str, *, rotate_max_bytes: int = 1_000_000, rotate_backup_count: int = 3, debug_unredacted_logs: bool = False) -> None:
+    def __init__(
+        self,
+        log_dir: str,
+        *,
+        rotate_max_bytes: int = 1_000_000,
+        rotate_backup_count: int = 3,
+        debug_unredacted_logs: bool = False,
+    ) -> None:
         self._log_dir = Path(log_dir)
         self._rotate_max_bytes = rotate_max_bytes
         self._rotate_backup_count = rotate_backup_count
@@ -51,7 +57,9 @@ class AuditLogger:
             "operation": event.operation,
             "success": event.success,
             "failure_class": event.failure_class,
-            "message_content": _sanitize(event.message_content) if self._debug_unredacted_logs and event.message_content is not None else REDACTED,
+            "message_content": _sanitize(event.message_content)
+            if self._debug_unredacted_logs and event.message_content is not None
+            else REDACTED,
         }
         if event.metadata:
             payload["metadata"] = _sanitize(event.metadata)
