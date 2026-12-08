@@ -22,6 +22,9 @@ dependencies = [
 mail-mcp-server = "imap_smtp_mcp.app:main"
 mail-mcp-admin = "imap_smtp_mcp.admin:main"
 
+[tool.setuptools.package-data]
+imap_smtp_mcp = ["mail-mcp-icon.png"]
+
 [dependency-groups]
 dev = [
   "mypy>=2.4.1,<3",
