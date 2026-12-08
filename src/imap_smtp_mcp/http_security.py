@@ -65,12 +65,18 @@ class HttpBoundary:
             nonlocal outcome
             if message["type"] == "http.response.start":
                 outcome = str(message["status"])
+                # Browsers send Origin: null on form POSTs from a no-referrer page.
+                # The consent page can disclose its origin without exposing its OAuth query.
+                consent = (
+                    path == "/oauth/authorize" and scope["method"] == "GET" and outcome == "200"
+                )
+                referrer_policy = b"strict-origin" if consent else b"no-referrer"
                 message["headers"] = [
                     *message["headers"],
                     (b"x-request-id", trace.encode()),
                     (b"cache-control", b"no-store"),
                     (b"x-content-type-options", b"nosniff"),
-                    (b"referrer-policy", b"no-referrer"),
+                    (b"referrer-policy", referrer_policy),
                 ]
             await send(message)
 
