@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import secrets
 import threading
 import time
 
@@ -33,7 +34,7 @@ def oauth_env(monkeypatch, tmp_path):
         "MCP_PUBLIC_BASE_URL": "https://mcp.example.com",
         "OAUTH_ISSUER": "https://mcp.example.com",
         "OAUTH_AUDIENCE": "https://mcp.example.com",
-        "OAUTH_SIGNING_KEY": "test-signing-key-0123456789abcdef",
+        "OAUTH_SIGNING_KEY": secrets.token_urlsafe(32),
         "OAUTH_COOKIE_SECRET": "test-cookie-secret-0123456789abcdef",
         "OAUTH_ENCRYPTION_KEY": CredentialVault.generate_key(),
         "OAUTH_REQUIRED_SCOPES": "mail:read mail:send mail:write",
@@ -500,7 +501,7 @@ def test_oauth_secrets_must_be_strong_without_dev_escape_hatch(oauth_env, monkey
     with pytest.raises(ConfigError, match="OAUTH_SIGNING_KEY"):
         load_config()
 
-    monkeypatch.setenv("OAUTH_SIGNING_KEY", "strong-signing-key-0123456789abcdef")
+    monkeypatch.setenv("OAUTH_SIGNING_KEY", secrets.token_urlsafe(32))
     monkeypatch.setenv("OAUTH_COOKIE_SECRET", "short")
     with pytest.raises(ConfigError, match="OAUTH_COOKIE_SECRET"):
         load_config()

@@ -473,7 +473,7 @@ async def test_operator_approval_and_single_submission(settings_env, monkeypatch
         _, grant = await _grant(http, "mail.read mail.draft mail.send")
         token = grant["access_token"]
         args = {
-            "request_key": "idempotency-key-01234",
+            "request_key": secrets.token_urlsafe(32),
             "message": {
                 "to": ["recipient@example.com"],
                 "bcc": ["hidden@example.com"],
@@ -624,7 +624,7 @@ async def test_cross_account_refs_and_draft_revisions(settings_env, monkeypatch)
         )
         assert denied.json()["result"]["isError"]
         args = {
-            "request_key": "idempotency-key-01234",
+            "request_key": secrets.token_urlsafe(32),
             "message": {"intent": "reply", "source": ref, "text": "Test reply"},
         }
         result = await _rpc(http, a, "tools/call", {"name": "prepare_draft", "arguments": args})
